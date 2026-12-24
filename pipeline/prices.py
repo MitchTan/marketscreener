@@ -61,7 +61,7 @@ class Client:
         """Download up to BATCH symbols, waiting out the per-minute limit first."""
         now = datetime.now(timezone.utc)
         cutoff = last_complete_day(now)
-        for attempt in range(2):
+        for _ in range(4):
             if self.used:
                 time.sleep(PAUSE)
             self.used = True
