@@ -11,13 +11,18 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 - **1D, 1W, 1M.** Price changes over 1, 5 and 21 US trading days. Dividends are not included.
 - **SD.** The move divided by the standard deviation of all moves over the same horizon in the last 504 trading days
   (two years). A weekly move is compared with weekly moves. Colour starts at 1 SD and is strongest from 3 SD.
+- **RSI.** 14-day relative strength index with Wilder's smoothing. 70 or more is marked high, 30 or less low.
+- **Big movers.** Assets that moved by more than 1.5 SD over any of the three periods.
+- **Rolling correlation.** For a group, the average correlation over every pair of its assets. The one-month figure uses
+  21 daily moves. The two-month figure uses 5-day moves taken on each of 42 days, so the weeks overlap. The mean and SD
+  it is compared with cover the last two years. FX pairs all share the SGD, which lifts their correlation.
 - **FX.** SGD per unit of foreign currency, built from each currency's US dollar rate. Up means a weaker SGD.
 
 ## How it works
 
 | Step | Command | Writes |
 |---|---|---|
-| Prices | `python -m pipeline.prices` | `data/prices/*.csv`, three years at first, then only recent days |
+| Prices | `python -m pipeline.prices` | `data/prices/*.csv`, about 20 years at first, then only recent days |
 | Screen | `python -m pipeline.screen` | `site/data/screener.json` |
 | News | `python -m pipeline.news` | `site/data/news.json` |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
@@ -40,7 +45,20 @@ branch, replaced each day. If more than a fifth of price downloads fail, the job
    plan's limit of 8 prices a minute. After that it runs at about 08:37 Singapore time, Tuesday to Saturday, with a
    second run at 11:37 in case the first fails.
 
-To change the passphrase, change the secret and delete the `data` branch. The next run downloads the history again.
+## Using the price history
+
+The stored closes are on the `data` branch in one encrypted file. To unpack them into one CSV per series:
+
+```
+git fetch origin data && git show FETCH_HEAD:store.enc > store.enc
+PAGE_PASSPHRASE='your passphrase' python -m pipeline.vault open store.enc
+```
+
+The files appear in `data/prices`, which git ignores. Keep it that way, because the prices are licensed for personal use.
+
+## Changing the passphrase
+
+To change it, change the secret and delete the `data` branch. The next run downloads the history again.
 
 ## Changing the assets
 

@@ -1,8 +1,9 @@
 """Step 1: keep a daily price history, pulling only what is missing.
 
 Prices come from Twelve Data. Each series has one CSV in data/prices. The first
-run downloads about three years. Later runs download the last month and merge
-it in. Closes are adjusted for splits, not dividends, to match quote screens.
+download of a series takes everything one request can return, about 20 years.
+data/history.json records which series have it. Later runs download only the
+last month and merge it in. Closes are adjusted for splits, not dividends, to match quote screens.
 """
 import csv
 import os
@@ -13,13 +14,13 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .common import USER_AGENT, assets, legs, load_config, price_file
+from .common import HISTORY, USER_AGENT, load_config, price_file, read_json, series_symbols, write_json
 
 URL = "https://api.twelvedata.com/time_series"
 # The free plan allows 8 symbols a minute and 800 a day.
 BATCH = 8
 PAUSE = 61
-FULL_DAYS = 3 * 365 + 30
+MAX_ROWS = 5000
 RECENT_DAYS = 31
 # A stored close and a fresh close for the same day should agree. A bigger gap
 # means the history was restated, usually for a split.
@@ -57,19 +58,22 @@ class Client:
         self.session.headers.update({"Authorization": f"apikey {key}", "User-Agent": USER_AGENT})
         self.used = False
 
-    def fetch(self, symbols: list[str], days: int) -> tuple[dict, dict]:
-        """Download up to BATCH symbols, waiting out the per-minute limit first."""
+    def fetch(self, symbols: list[str], days: int | None = None) -> tuple[dict, dict]:
+        """Download the last `days`, or all history, for up to BATCH symbols.
+
+        Waits out the per-minute limit first.
+        """
         now = datetime.now(timezone.utc)
         cutoff = last_complete_day(now)
+        params = {"symbol": ",".join(symbols), "interval": "1day", "adjust": "splits", "outputsize": MAX_ROWS}
+        if days:
+            params["start_date"] = (now.date() - timedelta(days=days)).isoformat()
         for _ in range(4):
             if self.used:
                 time.sleep(PAUSE)
             self.used = True
             try:
-                response = self.session.get(URL, timeout=60, params={
-                    "symbol": ",".join(symbols), "interval": "1day", "adjust": "splits",
-                    "start_date": (now.date() - timedelta(days=days)).isoformat(), "outputsize": 5000,
-                })
+                response = self.session.get(URL, timeout=120, params=params)
                 good, errors = parse(symbols, response.json())
                 return {s: {d: c for d, c in v.items() if d <= cutoff} for s, v in good.items()}, errors
             except (requests.RequestException, ValueError, KeyError, RuntimeError) as exc:
@@ -107,7 +111,8 @@ def batches(items: list[str]):
 def update(client: Client, symbols: list[str]) -> dict[str, str]:
     """Bring every symbol up to date. Returns the ones that failed, with the reason."""
     failed = {}
-    full = [symbol for symbol in symbols if not read_series(symbol)]
+    history = read_json(HISTORY, {})  # {symbol: first date of its full download}
+    full = [symbol for symbol in symbols if symbol not in history or not read_series(symbol)]
     for batch in batches([symbol for symbol in symbols if symbol not in full]):
         good, errors = client.fetch(batch, RECENT_DAYS)
         failed |= errors
@@ -119,25 +124,28 @@ def update(client: Client, symbols: list[str]) -> dict[str, str]:
             else:
                 write_series(symbol, {**old, **recent})
     for batch in batches(full):
-        good, errors = client.fetch(batch, FULL_DAYS)
+        good, errors = client.fetch(batch)
         failed |= errors
         for symbol, series in good.items():
             write_series(symbol, series)
+            history[symbol] = min(series).isoformat()
+        write_json(HISTORY, history)
     return failed
 
 
 def main() -> None:
-    config = load_config()
-    wanted = {config["calendar_symbol"]: None}
-    for _, asset in assets(config):
-        wanted.update((leg["symbol"], None) for leg in legs(asset))
+    wanted = series_symbols(load_config())
     target = last_complete_day(datetime.now(timezone.utc))
-    symbols = [s for s in wanted if max(read_series(s), default=date.min) < target]
+    history = read_json(HISTORY, {})
+    symbols = [s for s in wanted if s not in history or max(read_series(s), default=date.min) < target]
 
     failed = update(Client(os.environ["TWELVE_DATA_API_KEY"]), symbols)
     for symbol, reason in failed.items():
         print(f"{symbol}: {reason}", file=sys.stderr)
     print(f"Prices: {len(symbols) - len(failed)} updated, {len(failed)} failed, {len(wanted) - len(symbols)} already current")
+    started = sorted(read_json(HISTORY, {}).values())
+    if started:
+        print(f"History: {len(started)} series, half of them start by {started[len(started) // 2]}, the shortest {started[-1]}")
     if len(failed) > len(wanted) * 0.2:
         sys.exit("Too many price downloads failed. The published page is unchanged.")
 

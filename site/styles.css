@@ -1,12 +1,12 @@
 :root {
   color-scheme: light dark;
   --bg: #ffffff; --raised: #f3f4f4; --ink: #191919; --muted: #666666; --line: #e2e4e4;
-  --up: 10 140 60; --down: 220 60 61; --spark: #5d6466; --focus: #257de0;
+  --up: 10 140 60; --down: 220 60 61; --spark: #5d6466; --focus: #257de0; --far: 37 125 224;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #141617; --raised: #212425; --ink: #efefef; --muted: #a0a4a5; --line: #2e3233;
-    --up: 60 190 90; --down: 235 98 99; --spark: #9ba2a4; --focus: #6aaaf2;
+    --up: 60 190 90; --down: 235 98 99; --spark: #9ba2a4; --focus: #6aaaf2; --far: 90 160 240;
   }
 }
 * { box-sizing: border-box; }
@@ -29,7 +29,7 @@ a { color: inherit; }
 .title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 h1 { font-size: 18px; font-weight: 700; }
 #asof { color: var(--muted); font-size: 13px; }
-.tabs { display: flex; gap: 24px; margin-top: 4px; }
+.tabs { display: flex; gap: 22px; margin-top: 4px; }
 .tabs button { min-height: 44px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
 .tabs [aria-selected="true"] { color: var(--ink); border-color: var(--ink); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; scrollbar-width: none; }
@@ -54,15 +54,31 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; font-varian
 .screen th button { min-height: 32px; width: 100%; text-align: inherit; }
 .screen th:first-child { text-align: left; }
 .screen th[aria-sort] button { color: var(--ink); font-weight: 700; }
-.screen .c-chart { width: 17%; }
-.screen .c-move { width: 17%; }
+.screen .c-chart { width: 44px; }
+.screen .c-move { width: 53px; }
+.screen .c-rsi { width: 32px; }
+.insight .c-wide { width: 30%; }
+.insight .c-move { width: 64px; }
 .screen td, .screen tbody th { border-top: 1px solid var(--line); height: 54px; padding: 0; }
 .screen tbody tr { cursor: pointer; }
-.screen tbody th { font-size: 14px; color: var(--ink); font-weight: 600; text-align: left; }
+.screen tbody th { font-size: 13.5px; color: var(--ink); font-weight: 600; text-align: left; }
 .screen tbody th button { display: block; width: 100%; min-height: 52px; text-align: left; line-height: 1.25; padding-right: 8px; overflow-wrap: break-word; }
 .screen tbody th small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
-.spark { display: block; width: calc(100% - 8px); height: 28px; }
+.spark { display: block; width: calc(100% - 6px); height: 28px; }
 .spark path { fill: none; stroke: var(--spark); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.spark .end { stroke: var(--ink); stroke-width: 6; stroke-linecap: round; }
+.rise { --spark: rgb(var(--up)); --tone: rgb(var(--up)); }
+.fall { --spark: rgb(var(--down)); --tone: rgb(var(--down)); }
+.rsi { text-align: right; font-size: 14px; line-height: 1.25; }
+.rsi small { display: block; font-size: 12px; }
+.marked { font-weight: 700; }
+.rsi-line { margin-top: 12px; }
+.far { background: rgb(var(--far) / var(--heat, 0)); }
+.latest { font-size: 16px; font-weight: 700; }
+.group h3 { font-size: 15px; }
+.filter { display: flex; align-items: center; gap: 12px; padding-top: 14px; color: var(--muted); font-size: 13px; }
+.filter button { flex: none; min-height: 40px; padding: 0 14px; border: 1px solid var(--muted); border-radius: 20px; color: var(--ink); font-size: 14px; font-weight: 600; }
+.filter [aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .move { text-align: right; font-size: 14px; line-height: 1.25; }
 .move div { margin: 2px 0 2px 3px; padding: 6px 3px; border-radius: 4px; white-space: nowrap; }
 .move small { display: block; font-size: 12px; color: var(--muted); }
@@ -100,7 +116,10 @@ body:has(dialog[open]) { overflow: hidden; }
 .last small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .chart { position: relative; margin: 8px 0 14px; }
 .chart svg { display: block; width: 100%; height: 170px; touch-action: pan-y; }
-.chart .line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+.chart .band { fill: rgb(var(--far) / .12); }
+.chart .mean { stroke: var(--muted); stroke-dasharray: 5 4; }
+.chart .last-dot { fill: var(--tone, var(--ink)); }
+.chart .line { fill: none; stroke: var(--tone, var(--ink)); stroke-width: 2; stroke-linejoin: round; }
 .chart .grid { stroke: var(--line); }
 .chart text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chart .cross { stroke: var(--muted); }

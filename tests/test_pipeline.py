@@ -1,10 +1,11 @@
 import math
 import random
+import statistics
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipeline import news, prices, screen, summary, vault
+from pipeline import correlation, news, prices, screen, summary, vault
 from pipeline.common import assets, load_config
 
 
@@ -159,3 +160,57 @@ def test_quality_log_flags_gaps_and_jumps_without_prices(capsys):
     log = capsys.readouterr().out
     assert "X: 1 missing days" in log and "X: large one-day moves" in log
     assert f"{broken[days[-1]]:.4g}" not in log
+
+
+def test_rsi_matches_wilders_definition():
+    assert screen.rsi([100 + i for i in range(40)]) == 100
+    assert screen.rsi([100 - i for i in range(40)]) == 0
+    # First 14 changes average +1 up and -0.5 down, then one more rise of 2.
+    closes = [100.0]
+    for change in [2, -1] * 7 + [2]:
+        closes.append(closes[-1] + change)
+    up, down = (1 * 13 + 2) / 14, 0.5 * 13 / 14
+    assert screen.rsi(closes) == pytest.approx(100 * up / (up + down), abs=0.05)
+    assert screen.rsi([100.0] * 5) is None
+
+
+def test_average_correlation_equals_the_mean_over_pairs():
+    rng = random.Random(4)
+    common = [rng.gauss(0, 1) for _ in range(21)]
+    rows = [[c + rng.gauss(0, 1) for c in common] for _ in range(5)]
+    pairs = [statistics.correlation(rows[i], rows[j]) for i in range(5) for j in range(i)]
+    assert correlation.average_correlation(rows) == pytest.approx(statistics.fmean(pairs))
+    assert correlation.average_correlation([rows[0], [-v for v in rows[0]]]) == pytest.approx(-1)
+    assert correlation.average_correlation([rows[0], [0.0] * 21]) is None
+
+
+def test_rolling_correlation_ends_on_the_latest_window():
+    a, b = (list(walk(weekdays(700), seed).values()) for seed in (1, 2))
+    for name, spec in correlation.MEASURES.items():
+        step, window = spec["step"], spec["window"]
+        out = correlation.measure([a, b], step, window)
+        x, y = ([v[i] / v[i - step] - 1 for i in range(len(v) - window, len(v))] for v in (a, b))
+        assert out["latest"] == pytest.approx(statistics.correlation(x, y), abs=1e-3)
+        assert len(out["chart"]) == correlation.SHOWN
+        assert out["z"] == pytest.approx((out["latest"] - out["mean"]) / out["sd"], abs=0.05)
+
+
+class FakeClient:
+    def __init__(self, series):
+        self.series, self.calls = series, []
+
+    def fetch(self, symbols, days=None):
+        self.calls.append((tuple(symbols), days))
+        return {s: self.series[s] for s in symbols}, {}
+
+
+def test_full_history_is_downloaded_only_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(prices, "HISTORY", tmp_path / "history.json")
+    monkeypatch.setattr(prices, "price_file", lambda symbol: tmp_path / f"{symbol}.csv")
+    days = weekdays(50)
+    prices.write_series("A", walk(days[-20:], 1))  # stored before long histories were kept
+    client = FakeClient({"A": walk(days, 1)})
+    prices.update(client, ["A"])
+    prices.update(client, ["A"])
+    assert [call[1] for call in client.calls] == [None, prices.RECENT_DAYS]
+    assert min(prices.read_series("A")) == days[0]

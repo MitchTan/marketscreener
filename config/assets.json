@@ -1,5 +1,9 @@
 {
  "calendar_symbol": "SPY",
+ "correlation_pairs": [
+  {"id": "eq-us-rates", "name": "Equities vs US rates", "note": "Global equities (ACWI) against 7-10 year US Treasuries (IEF)", "symbols": ["ACWI", "IEF"]},
+  {"id": "eq-global-rates", "name": "Equities vs global rates", "note": "Global equities (ACWI) against non-US bonds, currency-hedged (BNDX)", "symbols": ["ACWI", "BNDX"]}
+ ],
  "groups": [
   {"id": "countries", "name": "Country equities", "short": "Countries", "note": "US-listed country ETFs, in USD",
    "assets": [

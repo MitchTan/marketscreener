@@ -4,3 +4,4 @@ __pycache__/
 # Prices are licensed for personal use. Only encrypted copies may be committed.
 data/
 site/data/
+store.enc

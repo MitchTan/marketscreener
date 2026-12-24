@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PRICES = ROOT / "data" / "prices"
+HISTORY = ROOT / "data" / "history.json"
 SUMMARIES = ROOT / "data" / "summaries"
 SITE_DATA = ROOT / "site" / "data"
 
@@ -26,6 +27,14 @@ def assets(config: dict):
 def legs(asset: dict) -> list[dict]:
     """The price series an asset is built from. ETFs are their own single leg."""
     return asset.get("legs") or [{"symbol": asset["symbol"], "invert": False}]
+
+
+def series_symbols(config: dict) -> list[str]:
+    """Every price series the job needs, each one once."""
+    wanted = [config["calendar_symbol"]]
+    wanted += [leg["symbol"] for _, asset in assets(config) for leg in legs(asset)]
+    wanted += [symbol for pair in config.get("correlation_pairs", []) for symbol in pair["symbols"]]
+    return list(dict.fromkeys(wanted))
 
 
 def price_file(symbol: str) -> Path:

@@ -42,7 +42,7 @@ def decrypt(blob: bytes, passphrase: str) -> bytes:
 
 
 def stored_files() -> list[Path]:
-    return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json")])
+    return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json"), *(ROOT / "data").glob("history.json")])
 
 
 def main() -> None:

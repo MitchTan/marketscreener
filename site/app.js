@@ -2,7 +2,11 @@
 
 const HORIZONS = [["1d", "1D", "1 day"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"]];
 const $ = (id) => document.getElementById(id);
-const state = { view: "markets", group: "all", sort: null, descending: true };
+const VIEWS = ["markets", "briefing", "insights", "news"];
+const WITH_CHIPS = ["markets", "news"];
+const BIG_MOVE = 1.5; // standard deviations
+const MEASURES = [["daily", "1-month correlation of daily moves", "1M daily"], ["weekly", "2-month correlation of weekly moves", "2M weekly"]];
+const state = { view: "markets", group: "all", sort: null, descending: true, bigOnly: false };
 let screen, news, summary, bySymbol;
 
 /* Build an element. Text always goes in as text, never as HTML. */
@@ -13,7 +17,7 @@ function el(tag, props = {}, ...children) {
     if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else node.setAttribute(key, value === true ? "" : value);
   }
-  node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+  node.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
   return node;
 }
 function svg(tag, props = {}, ...children) {
@@ -47,7 +51,7 @@ function moveCell(move, digits) {
   const heat = size < 1 ? 0 : 0.1 + (size - 1) * 0.14;
   return el("td", { class: "move" }, el("div", {
     class: `${move.pct >= 0 ? "up" : "down"}${heat ? " heat" : ""}`, style: `--heat:${heat.toFixed(2)}`,
-  }, pct(move.pct, digits), el("small", {}, sd(move.sd))));
+  }, pct(move.pct, Math.abs(move.pct) >= 9.95 ? 0 : digits), el("small", {}, sd(move.sd))));
 }
 
 function linePath(values, x, y) {
@@ -64,42 +68,64 @@ function range(values) {
   const low = Math.min(...known), high = Math.max(...known);
   return { low, high, span: high - low || 1 };
 }
-function sparkline(values) {
+/* "up" or "down" over the whole chart, which sets the colour of its line. */
+function trend(values) {
+  return values.at(-1) >= values.find((value) => value !== null) ? "rise" : "fall";
+}
+function sparkline(values, tone, markLast) {
   const { low, span } = range(values);
-  return svg("svg", { class: "spark", viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
-    svg("path", { d: linePath(values, (i) => (i / (values.length - 1)) * 60, (v) => 26 - ((v - low) / span) * 24) }));
+  const x = (i) => 1 + (i / (values.length - 1)) * 56, y = (v) => 25 - ((v - low) / span) * 22;
+  const node = svg("svg", { class: `spark ${tone}`, viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
+    svg("path", { d: linePath(values, x, y) }));
+  /* A zero-length line with round ends stays a round dot however the chart is stretched. */
+  if (markLast && values.at(-1) !== null) node.append(svg("path", { class: "end", d: `M${x(values.length - 1)} ${y(values.at(-1))}h0.01` }));
+  return node;
 }
 
 function visibleGroups() {
   return screen.groups.filter((group) => state.group === "all" || group.id === state.group);
 }
 
+const isBigMover = (asset) => HORIZONS.some(([id]) => Math.abs(asset.moves[id].sd ?? 0) > BIG_MOVE);
+
 function renderMarkets() {
+  const groups = visibleGroups();
+  const big = groups.flatMap((group) => group.assets).filter(isBigMover).length;
+  const filter = el("div", { class: "filter" },
+    el("button", { "aria-pressed": String(state.bigOnly), onclick: () => { state.bigOnly = !state.bigOnly; renderMarkets(); } }, `Big movers (${big})`),
+    el("span", {}, `Over ${BIG_MOVE} SD on 1D, 1W or 1M`));
+  const shown = state.bigOnly ? groups.filter((group) => group.assets.some(isBigMover)) : groups;
   const lead = el("button", { class: "lead", onclick: () => show("briefing") },
     el("span", {}, summary?.by === "claude" ? "AI briefing" : "Today"), summary?.headline ?? "");
-  $("markets").replaceChildren(...(summary && state.group === "all" ? [lead] : []), ...visibleGroups().map(marketGroup));
+  $("markets").replaceChildren(...(summary && state.group === "all" ? [lead] : []), filter, ...shown.map(marketGroup),
+    ...(shown.length ? [] : [el("p", { class: "group muted" }, "Nothing here moved that much.")]));
 }
 function marketGroup(group) {
-  const rows = [...group.assets];
+  const rows = group.assets.filter((asset) => !state.bigOnly || isBigMover(asset));
   const digits = ["fx", "rates"].includes(group.id) ? 2 : 1; // their moves are small
   if (state.sort) {
-    const key = (asset) => asset.moves[state.sort].sd ?? asset.moves[state.sort].pct ?? 0;
+    const key = (asset) => (state.sort === "rsi" ? asset.rsi : asset.moves[state.sort].sd ?? asset.moves[state.sort].pct) ?? 0;
     rows.sort((a, b) => (state.descending ? key(b) - key(a) : key(a) - key(b)));
   }
-  const heads = HORIZONS.map(([id, label, long]) => el("th", {
-    scope: "col", class: "c-move",
+  const heads = [...HORIZONS.map(([id, label, long]) => [id, label, `${long} move`]), ["rsi", "RSI", "14-day RSI"]].map(([id, label, long]) => el("th", {
+    scope: "col", class: id === "rsi" ? "c-rsi" : "c-move",
     "aria-sort": state.sort === id && (state.descending ? "descending" : "ascending"),
-  }, el("button", { "aria-label": `Sort by ${long} move`, onclick: () => sortBy(id) },
+  }, el("button", { "aria-label": `Sort by ${long}`, onclick: () => sortBy(id) },
     label + (state.sort === id ? (state.descending ? " ↓" : " ↑") : ""))));
   return el("div", { class: "group" },
     el("h2", {}, group.name), el("p", {}, group.note),
     el("table", { class: "screen" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Asset"), el("th", { scope: "col", class: "c-chart", style: "text-align:left" }, "6M"), heads)),
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Asset"), el("th", { scope: "col", class: "c-chart", style: "text-align:left" }, "1Y"), heads)),
       el("tbody", {}, rows.map((asset) => el("tr", { onclick: () => openSheet(asset.symbol) },
         el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, asset.name,
           el("small", {}, asset.symbol + (asset.stale_from ? ` · ${day(asset.stale_from)}` : "")))),
-        el("td", {}, sparkline(asset.chart)),
-        HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)))))));
+        el("td", {}, sparkline(asset.chart, trend(asset.chart))),
+        HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)), rsiCell(asset.rsi))))));
+}
+const rsiZone = (value) => (value === null ? "" : Math.round(value) >= 70 ? "high" : Math.round(value) <= 30 ? "low" : "");
+function rsiCell(value) {
+  const zone = rsiZone(value);
+  return el("td", { class: `rsi ${zone && "marked"}` }, value === null ? "n/a" : value.toFixed(0), zone && el("small", {}, zone));
 }
 /* First tap: biggest rises first. Second: biggest falls. Third: original order. */
 function sortBy(id) {
@@ -157,10 +183,10 @@ function renderNews() {
   }));
 }
 
-function bigChart(asset) {
+/* options: name, tone, format, summary(values), and band {mean, sd} to draw behind the line. */
+function bigChart(values, dates, { name, tone, format, summary, band }) {
   const width = Math.min(document.documentElement.clientWidth, 720) - 32, height = 170;
-  const values = asset.chart, dates = screen.dates;
-  const { low, high, span } = range(values);
+  const { low, high, span } = range(band ? [...values, band.mean - band.sd, band.mean + band.sd] : values);
   const right = 56, top = 12, bottom = 24;
   const x = (i) => 4 + (i / (values.length - 1)) * (width - right - 4);
   const y = (v) => top + (1 - (v - low) / span) * (height - top - bottom);
@@ -169,20 +195,28 @@ function bigChart(asset) {
   const readout = el("p", { class: "readout", "aria-live": "off" });
   const reset = () => {
     cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden");
-    const first = values.find((v) => v !== null);
-    readout.textContent = `6 months: ${pct((values.at(-1) / first - 1) * 100)}`;
+    readout.textContent = summary(values);
   };
-  const node = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${asset.name}, six-month price, low ${price(low)}, high ${price(high)}` });
+  const node = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${name}. ${summary(values)}` });
+  if (band) {
+    const upper = y(band.mean + band.sd), lower = y(band.mean - band.sd);
+    node.append(svg("rect", { class: "band", x: 4, y: upper, width: width - right - 4, height: lower - upper }),
+      svg("line", { class: "mean", x1: 4, x2: width - right, y1: y(band.mean), y2: y(band.mean) }));
+  }
   for (const value of high === low ? [high] : [high, low]) node.append(
     svg("line", { class: "grid", x1: 4, x2: width - right, y1: y(value), y2: y(value) }),
-    svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, price(value)));
+    svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, format(value)));
+  /* About six month labels, whatever the length. */
+  const every = Math.ceil(dates.length / 21 / 6);
   let month = dates[0].slice(0, 7);
   dates.forEach((date, i) => {
     if (date.slice(0, 7) === month) return;
     month = date.slice(0, 7);
-    if (x(i) < width - right - 14) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, day(date, { day: undefined })));
+    if (Number(month.slice(5)) % every !== 1 % every) return;
+    if (x(i) > 14 && x(i) < width - right - 14) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, day(date, dates.length > 300 ? { day: undefined, year: "2-digit" } : { day: undefined })));
   });
-  node.append(svg("path", { class: "line", d: linePath(values, x, y) }), cross, dot);
+  node.append(svg("path", { class: `line ${tone}`, d: linePath(values, x, y) }), cross, dot);
+  if (values.at(-1) !== null) node.append(svg("circle", { class: `last-dot ${tone}`, r: 4, cx: x(values.length - 1), cy: y(values.at(-1)) }));
   const track = (event) => {
     const box = node.getBoundingClientRect();
     const at = ((event.clientX - box.left) / box.width) * width;
@@ -191,7 +225,7 @@ function bigChart(asset) {
     for (const key of ["x1", "x2"]) cross.setAttribute(key, x(i));
     dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(values[i]));
     cross.setAttribute("visibility", "visible"); dot.setAttribute("visibility", "visible");
-    readout.textContent = `${day(dates[i], { year: "numeric" })}: ${price(values[i])}`;
+    readout.textContent = `${day(dates[i], { year: "numeric" })}: ${format(values[i])}`;
   };
   node.addEventListener("pointerdown", track);
   node.addEventListener("pointermove", track);
@@ -210,7 +244,10 @@ function openSheet(symbol) {
       el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
     el("p", { class: "last" }, price(asset.last), " ", el("small", {},
       [asset.unit && `SGD per ${asset.unit.toLocaleString("en-SG")} ${symbol.slice(0, 3)}`, `close of ${day(asset.stale_from ?? screen.as_of)}`].filter(Boolean).join(" · "))),
-    bigChart(asset),
+    bigChart(asset.chart, screen.dates, {
+      name: asset.name, tone: trend(asset.chart), format: price,
+      summary: (values) => `1 year: ${pct((values.at(-1) / values.find((v) => v !== null) - 1) * 100)}`,
+    }),
     el("table", { class: "stats" },
       el("thead", {}, el("tr", {}, ["Period", "Move", "In SD", "1 SD is"].map((text) => el("th", { scope: "col" }, text)))),
       el("tbody", {}, HORIZONS.map(([id, , long]) => {
@@ -218,6 +255,8 @@ function openSheet(symbol) {
         return el("tr", {}, el("th", { scope: "row" }, long), el("td", {}, pct(move.pct, 2)), el("td", {}, sd(move.sd)),
           el("td", {}, move.normal === null ? "n/a" : `±${move.normal.toFixed(2)}%`));
       }))),
+    el("p", { class: "rsi-line" }, "14-day RSI ", el("strong", {}, asset.rsi === null ? "n/a" : asset.rsi.toFixed(1)),
+      rsiZone(asset.rsi) && ({ high: ", overbought (70 or more)", low: ", oversold (30 or less)" })[rsiZone(asset.rsi)]),
     mover && [el("h3", {}, "AI note"), el("p", {}, mover.note), mover.sources.length > 0 && stories(mover.sources)],
     el("h3", {}, "Headlines"),
     items.length ? stories(items) : el("p", { class: "muted" }, "No recent headlines.")));
@@ -225,13 +264,60 @@ function openSheet(symbol) {
   sheet.scrollTop = 0;
 }
 
+/* Correlations */
+const corr = (value) => (value === null ? "n/a" : value.toFixed(2).replace(/^-(?=0\.00$)/, "").replace("-", "\u2212"));
+function zCell(z) {
+  const size = z === null ? 0 : Math.min(Math.abs(z), 3);
+  const heat = size < 1 ? 0 : 0.12 + (size - 1) * 0.12;
+  return el("td", { class: "move" }, el("div", { class: "far", style: `--heat:${heat.toFixed(2)}` }, sd(z)));
+}
+function renderInsights() {
+  const data = screen.correlations;
+  if (!data) return $("insights").replaceChildren(el("p", { class: "notice" }, "Correlations will appear after the next update."));
+  $("insights").replaceChildren(
+    el("div", { class: "group" }, el("h2", {}, "Rolling correlation"),
+      el("p", {}, "How closely assets move together, from \u22121 (opposite) to 1 (in step). \u201cVs mean\u201d is how far the latest value is from its two-year average.")),
+    ...MEASURES.map(([id, title]) => el("div", { class: "group" }, el("h3", {}, title),
+      el("table", { class: "screen insight" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Group"), el("th", { scope: "col", class: "c-wide", style: "text-align:left" }, "2Y"),
+          el("th", { scope: "col", class: "c-move" }, "Latest"), el("th", { scope: "col", class: "c-move" }, "Vs mean"))),
+        el("tbody", {}, data.items.map((item) => el("tr", { onclick: () => openCorrelation(item) },
+          el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, item.name)),
+          el("td", {}, sparkline(item[id].chart, "", true)),
+          el("td", { class: "move latest" }, corr(item[id].latest)),
+          zCell(item[id].z))))))));
+}
+function openCorrelation(item) {
+  const sheet = $("sheet"), dates = screen.correlations.dates;
+  sheet.replaceChildren(el("div", { class: "sheet-body" },
+    el("div", { class: "sheet-head" },
+      el("div", {}, el("h2", { id: "sheet-title" }, item.name), el("p", { class: "muted small" }, item.note)),
+      el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
+    MEASURES.map(([id, title]) => {
+      const m = item[id];
+      if (m.latest === null || !m.sd) return [el("h3", {}, title), el("p", { class: "muted" }, "Not enough history yet.")];
+      return [el("h3", {}, title),
+        bigChart(m.chart, dates.slice(-m.chart.length), {
+          name: `${item.name}, ${title}`, tone: "", format: corr, band: m,
+          summary: () => `Latest ${corr(m.latest)}, ${sd(m.z)} from the mean`,
+        })];
+    }),
+    el("p", { class: "muted small" }, "The dashed line is the two-year mean. The shaded band is 1 SD either side."),
+    el("table", { class: "stats" },
+      el("thead", {}, el("tr", {}, ["Window", "Latest", "Mean", "1 SD is", "Vs mean"].map((text) => el("th", { scope: "col" }, text)))),
+      el("tbody", {}, MEASURES.map(([id, , short]) => el("tr", {}, el("th", { scope: "row" }, short),
+        el("td", {}, corr(item[id].latest)), el("td", {}, corr(item[id].mean)), el("td", {}, corr(item[id].sd)), el("td", {}, sd(item[id].z))))))));
+  sheet.showModal();
+  sheet.scrollTop = 0;
+}
+
 function show(view) {
   state.view = view;
-  for (const name of ["markets", "briefing", "news"]) {
+  for (const name of VIEWS) {
     $(name).hidden = name !== view;
     $("tab-" + name).setAttribute("aria-selected", name === view);
   }
-  $("chips").hidden = view === "briefing";
+  $("chips").hidden = !WITH_CHIPS.includes(view);
   scrollTo(0, 0);
 }
 function renderChips() {
@@ -293,7 +379,7 @@ async function start() {
 }
 function render(data) {
   document.querySelector(".tabs").hidden = false;
-  $("chips").hidden = state.view === "briefing";
+  $("chips").hidden = !WITH_CHIPS.includes(state.view);
   $("notice").hidden = true;
   screen = data.screener;
   news = data.news ?? { assets: {} };
@@ -305,10 +391,10 @@ function render(data) {
     $("notice").hidden = false;
   }
   if (data.banner) { $("notice").textContent = data.banner; $("notice").hidden = false; }
-  renderChips(); renderMarkets(); renderBriefing(); renderNews();
+  renderChips(); renderMarkets(); renderBriefing(); renderInsights(); renderNews();
 }
 
-for (const name of ["markets", "briefing", "news"]) $("tab-" + name).addEventListener("click", () => show(name));
+for (const name of VIEWS) $("tab-" + name).addEventListener("click", () => show(name));
 $("sheet").addEventListener("click", (event) => { if (event.target === $("sheet")) $("sheet").close(); });
 /* A home-screen app can stay open for days, so refresh when it comes back. */
 document.addEventListener("visibilitychange", () => {

@@ -6,13 +6,15 @@ asset with no price on that date carries its last one and is marked stale.
 import statistics
 from datetime import date, datetime, timezone
 
-from .common import SITE_DATA, assets, legs, load_config, write_json
+from .common import SITE_DATA, assets, legs, load_config, series_symbols, write_json
+from .correlation import correlations
 from .prices import read_series
 
 HORIZONS = {"1d": 1, "1w": 5, "1m": 21}  # in US trading days
 SD_WINDOW = 504  # two years of trading days
 MIN_SAMPLE = 252
-CHART_DAYS = 126  # six months
+CHART_DAYS = 252  # one year
+RSI_DAYS = 14
 COVERAGE = 0.9
 MAX_CARRY = 5
 
@@ -73,17 +75,34 @@ def moves(closes: list[float | None]) -> dict:
     return out
 
 
+def rsi(closes: list[float | None], days: int = RSI_DAYS) -> float | None:
+    """Relative strength index with Wilder's smoothing, the usual definition."""
+    known = [close for close in closes if close is not None]
+    changes = [now - before for before, now in zip(known, known[1:])]
+    if len(changes) < days:
+        return None
+    up = sum(max(change, 0) for change in changes[:days]) / days
+    down = sum(max(-change, 0) for change in changes[:days]) / days
+    for change in changes[days:]:
+        up = (up * (days - 1) + max(change, 0)) / days
+        down = (down * (days - 1) + max(-change, 0)) / days
+    if up + down == 0:
+        return None
+    return round(100 * up / (up + down), 1)
+
+
 def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
     combined = {asset["symbol"]: combine(asset, series) for _, asset in assets(config)}
     calendar = sorted(series[config["calendar_symbol"]])
     as_of = pick_as_of(calendar, list(combined.values()))
     calendar = [day for day in calendar if day <= as_of]
 
-    groups = []
+    groups, aligned = [], {}
     for group in config["groups"]:
         rows = []
         for asset in group["assets"]:
             closes, age = align(combined[asset["symbol"]], calendar)
+            aligned[asset["symbol"]] = closes
             if closes[-1] is None:
                 print(f"{asset['symbol']}: no recent price, left out")
                 continue
@@ -92,6 +111,7 @@ def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
                 "name": asset["name"],
                 "last": float(f"{closes[-1]:.6g}"),
                 "moves": moves(closes),
+                "rsi": rsi(closes),
                 "chart": [c and float(f"{c:.5g}") for c in closes[-CHART_DAYS:]],
             }
             if "unit" in asset:
@@ -100,11 +120,16 @@ def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
                 row["stale_from"] = calendar[-1 - age].isoformat()
             rows.append(row)
         groups.append({k: group[k] for k in ("id", "name", "short", "note")} | {"assets": rows})
+    for pair in config.get("correlation_pairs", []):
+        for symbol in pair["symbols"]:
+            if symbol not in aligned:
+                aligned[symbol] = align(series[symbol], calendar)[0]
     return {
         "as_of": as_of.isoformat(),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "dates": [day.isoformat() for day in calendar[-CHART_DAYS:]],
         "groups": groups,
+        "correlations": correlations(config, aligned, calendar),
     }
 
 
@@ -127,10 +152,10 @@ def report(series: dict[str, dict[date, float]], screen: dict) -> None:
 
 def main() -> None:
     config = load_config()
-    symbols = {leg["symbol"] for _, asset in assets(config) for leg in legs(asset)}
-    symbols.add(config["calendar_symbol"])
-    series = {symbol: read_series(symbol) for symbol in symbols}
+    series = {symbol: read_series(symbol) for symbol in series_symbols(config)}
     screen = build(config, series)
+    figures = [item[m] for item in screen["correlations"]["items"] for m in ("daily", "weekly")]
+    print(f"Correlations: {sum(f['z'] is not None for f in figures)} of {len(figures)} available")
     write_json(SITE_DATA / "screener.json", screen)
     report(series, screen)
     print(f"Screener: as of {screen['as_of']}")
