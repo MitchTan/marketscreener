@@ -1,0 +1,73 @@
+"""Encrypt the stored history and the page's data with the page passphrase.
+
+The repository and the page are public but the prices are licensed for personal
+use, so nothing readable is ever committed or published. AES-256-GCM, with the
+key derived by PBKDF2. site/app.js does the same decryption in the browser.
+
+  python -m pipeline.vault open STORE   unpack the stored history, if there is one
+  python -m pipeline.vault save STORE   pack the history
+  python -m pipeline.vault publish      write site/data/bundle.enc for the page
+"""
+import gzip
+import json
+import os
+import sys
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+from .common import ROOT, SITE_DATA, read_json
+
+ITERATIONS = 600_000
+MIN_LENGTH = 12
+
+
+def _key(passphrase: str, salt: bytes) -> AESGCM:
+    return AESGCM(PBKDF2HMAC(SHA256(), 32, salt, ITERATIONS).derive(passphrase.encode()))
+
+
+def encrypt(data: bytes, passphrase: str) -> bytes:
+    salt, nonce = os.urandom(16), os.urandom(12)
+    return salt + nonce + _key(passphrase, salt).encrypt(nonce, gzip.compress(data), None)
+
+
+def decrypt(blob: bytes, passphrase: str) -> bytes:
+    try:
+        return gzip.decompress(_key(passphrase, blob[:16]).decrypt(blob[16:28], blob[28:], None))
+    except InvalidTag:
+        sys.exit("The stored history was saved with a different PAGE_PASSPHRASE.")
+
+
+def stored_files() -> list[Path]:
+    return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json")])
+
+
+def main() -> None:
+    passphrase = os.environ["PAGE_PASSPHRASE"].strip()
+    if len(passphrase) < MIN_LENGTH:
+        sys.exit(f"PAGE_PASSPHRASE needs at least {MIN_LENGTH} characters.")
+    command = sys.argv[1]
+    if command == "publish":
+        bundle = {name: read_json(SITE_DATA / f"{name}.json") for name in ("screener", "news", "summary")}
+        (SITE_DATA / "bundle.enc").write_bytes(encrypt(json.dumps(bundle).encode(), passphrase))
+        for name in bundle:
+            (SITE_DATA / f"{name}.json").unlink(missing_ok=True)
+        return
+    store = Path(sys.argv[2])
+    if command == "save":
+        files = {str(path.relative_to(ROOT)): path.read_text() for path in stored_files()}
+        files["site/data/news.json"] = (SITE_DATA / "news.json").read_text()
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_bytes(encrypt(json.dumps(files).encode(), passphrase))
+    elif command == "open" and store.exists():
+        for name, text in json.loads(decrypt(store.read_bytes(), passphrase)).items():
+            path = ROOT / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+
+if __name__ == "__main__":
+    main()

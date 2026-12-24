@@ -3,13 +3,13 @@ name: Daily update
 on:
   schedule:
     # 08:37 Singapore time, Tuesday to Saturday, after the US close and the end
-    # of Yahoo's FX day. The second run catches a missed or failed first one.
+    # of the London FX day. The second run catches a missed or failed first one.
     - cron: "37 0 * * 2-6"
     - cron: "37 3 * * 2-6"
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["site/**", "pipeline/**", "config/**", ".github/workflows/daily.yml"]
+    paths: ["site/**", "pipeline/**", "config/**", "tests/**", "requirements*.txt", ".github/workflows/daily.yml"]
 
 permissions:
   contents: write
@@ -20,35 +20,76 @@ concurrency:
   group: daily-update
 
 jobs:
-  update:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    timeout-minutes: 10
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
+          cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+      - id: check
+        name: Check that the secrets are set
+        env:
+          READY: ${{ secrets.TWELVE_DATA_API_KEY != '' && secrets.PAGE_PASSPHRASE != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [ "$READY" != true ]; then
+            echo "::notice::Add the TWELVE_DATA_API_KEY and PAGE_PASSPHRASE secrets to start the daily update."
+          fi
+
+  update:
+    needs: test
+    if: needs.test.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      PAGE_PASSPHRASE: ${{ secrets.PAGE_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt
+      - name: Open the stored history
+        run: |
+          mkdir -p /tmp/store
+          if git ls-remote --exit-code origin refs/heads/data > /dev/null; then
+            git fetch --depth 1 origin data
+            git show FETCH_HEAD:store.enc > /tmp/store/store.enc
+          fi
+          python -m pipeline.vault open /tmp/store/store.enc
       - run: python -m pipeline.prices
+        env:
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       - run: python -m pipeline.screen
       - run: python -m pipeline.news
       - run: python -m pipeline.summary
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
-      - name: Save the data
+      - name: Save the history
+        # The data branch holds one commit that is replaced each day, so the
+        # repository does not grow.
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data site/data
-          git diff --cached --quiet || git commit -m "Update market data"
-          git pull --rebase
-          git push
+          python -m pipeline.vault save /tmp/store/store.enc
+          blob=$(git hash-object -w /tmp/store/store.enc)
+          tree=$(printf '100644 blob %s\tstore.enc\n' "$blob" | git mktree)
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          git push --force origin "$(git commit-tree "$tree" -m "Update market data"):refs/heads/data"
+      - run: python -m pipeline.vault publish
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

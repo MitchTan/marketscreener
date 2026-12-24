@@ -6,8 +6,8 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 ## What the numbers mean
 
 - **As-of date.** Every asset shows the same date: the last US trading day that has fully finished everywhere. All
-  ETFs are US-listed, so they share one close. FX closes at the end of Yahoo's London day, one or two hours after
-  New York. FX moves on US holidays are included in the next US trading day.
+  ETFs are US-listed, so they share one close. FX closes at the end of the day in London, a few hours
+  after New York. FX moves on US holidays are included in the next US trading day.
 - **1D, 1W, 1M.** Price changes over 1, 5 and 21 US trading days. Dividends are not included.
 - **SD.** The move divided by the standard deviation of all moves over the same horizon in the last 504 trading days
   (two years). A weekly move is compared with weekly moves. Colour starts at 1 SD and is strongest from 3 SD.
@@ -21,21 +21,30 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | Screen | `python -m pipeline.screen` | `site/data/screener.json` |
 | News | `python -m pipeline.news` | `site/data/news.json` |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
+| Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |
 
-The job commits these files, so the repository is the database. If more than a fifth of price downloads fail, the job
-stops and the last good page stays up. The page warns when its prices are more than five days old.
+Prices come from Twelve Data, whose free plan is for personal use only. So the page and the stored history are encrypted
+with your passphrase, and the readable files are never committed. The history is one encrypted file on the `data`
+branch, replaced each day. If more than a fifth of price downloads fail, the job stops and the last good page stays up.
 
 ## Setup
 
 1. In **Settings > Pages**, set **Source** to **GitHub Actions**.
-2. Optional: in **Settings > Secrets and variables > Actions**, add a secret named `ANTHROPIC_API_KEY`. Without it
-   the briefing is a plain list of the most unusual moves. A repository variable named `SUMMARY_MODEL` changes the model.
-3. In **Actions > Daily update**, choose **Run workflow**. After that it runs at about 08:37 Singapore time, Tuesday
-   to Saturday, with a second run at 11:37 in case the first fails.
+2. In **Settings > Secrets and variables > Actions**, add these secrets:
+   - `TWELVE_DATA_API_KEY`: a free key from https://twelvedata.com
+   - `PAGE_PASSPHRASE`: at least 12 characters. Four or more random words work well. Anyone can download the encrypted
+     file and guess at it, so do not reuse a password.
+   - `ANTHROPIC_API_KEY`, optional. Without it the briefing is a plain list of the most unusual moves. A repository
+     variable named `SUMMARY_MODEL` changes the model.
+3. In **Actions > Daily update**, choose **Run workflow**. The first run takes about 12 minutes because of the free
+   plan's limit of 8 prices a minute. After that it runs at about 08:37 Singapore time, Tuesday to Saturday, with a
+   second run at 11:37 in case the first fails.
+
+To change the passphrase, change the secret and delete the `data` branch. The next run downloads the history again.
 
 ## Changing the assets
 
-Edit `config/assets.json`. Each asset needs a Yahoo ticker, a name and a news search. FX pairs list the USD rates they
+Edit `config/assets.json`. Each asset needs a Twelve Data ticker, a name and a news search. FX pairs list the USD rates they
 are built from, and `unit` quotes them per 100 or 1,000 units.
 
 ## Asking questions later
@@ -48,8 +57,10 @@ same text, but it needs a small server function to hold the API key. Never put t
 ```
 pip install -r requirements-dev.txt
 python -m pytest
+export TWELVE_DATA_API_KEY=... PAGE_PASSPHRASE=...
 python -m pipeline.prices && python -m pipeline.screen && python -m pipeline.news && python -m pipeline.summary
+python -m pipeline.vault publish
 python -m http.server -d site
 ```
 
-Yahoo's price feed is unofficial and can change without notice. This page is information, not advice.
+This page is information, not advice.

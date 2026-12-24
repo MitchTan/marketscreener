@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipeline import news, prices, screen, summary
+from pipeline import news, prices, screen, summary, vault
 from pipeline.common import assets, load_config
 
 
@@ -32,12 +32,12 @@ def config(*rows):
 
 ETF = {"symbol": "SPY", "name": "US"}
 JPY = {"symbol": "JPYSGD", "name": "Yen", "unit": 100, "legs": [
-    {"symbol": "JPY=X", "invert": True}, {"symbol": "SGD=X", "invert": False}]}
+    {"symbol": "USD/JPY", "invert": True}, {"symbol": "USD/SGD", "invert": False}]}
 
 
 def test_fx_cross_is_built_from_usd_legs():
     day = date(2026, 12, 23)
-    out = screen.combine(JPY, {"JPY=X": {day: 150.0}, "SGD=X": {day: 1.29}})
+    out = screen.combine(JPY, {"USD/JPY": {day: 150.0}, "USD/SGD": {day: 1.29}})
     assert out[day] == pytest.approx(0.86)
 
 
@@ -62,7 +62,7 @@ def test_fx_prices_on_us_holidays_are_skipped():
     days = weekdays(700)
     us = walk(days, 1)
     del us[days[-2]]  # US holiday, FX still trades
-    fx = {"JPY=X": walk(days, 2, 150), "SGD=X": walk(days, 3, 1.3)}
+    fx = {"USD/JPY": walk(days, 2, 150), "USD/SGD": walk(days, 3, 1.3)}
     out = screen.build(config(ETF, JPY), {"SPY": us, **fx})
     assert days[-2].isoformat() not in out["dates"]
     cross = screen.combine(JPY, fx)
@@ -90,15 +90,14 @@ def test_a_single_late_asset_is_marked_stale():
     assert "stale_from" not in by_symbol["A4"]
 
 
-def test_chart_dates_use_exchange_time_and_skip_gaps():
-    def chart(tz, stamps, closes):
-        return {"chart": {"result": [{"meta": {"exchangeTimezoneName": tz}, "timestamp": stamps,
-                                      "indicators": {"quote": [{"close": closes}]}}]}}
-    # Yahoo stamps a summer FX day at midnight London, which is 23:00 UTC the day before.
-    fx = int(datetime(2026, 7, 7, 23, tzinfo=timezone.utc).timestamp())
-    assert prices.parse_chart(chart("Europe/London", [fx], [1.3])) == {date(2026, 7, 8): 1.3}
-    us = int(datetime(2026, 7, 8, 13, 30, tzinfo=timezone.utc).timestamp())
-    assert prices.parse_chart(chart("America/New_York", [us, us + 86400], [10, None])) == {date(2026, 7, 8): 10}
+def test_response_is_read_for_one_or_many_symbols():
+    one = {"status": "ok", "values": [{"datetime": "2026-12-23", "close": "10.5"}, {"datetime": "2026-12-20", "close": "9"}]}
+    bad = {"status": "error", "code": 404, "message": "not found"}
+    assert prices.parse(["A"], one) == ({"A": {date(2026, 12, 23): 10.5}}, {})  # the 20th is a Sunday
+    good, errors = prices.parse(["A", "B"], {"A": one, "B": bad})
+    assert list(good) == ["A"] and errors == {"B": "not found"}
+    with pytest.raises(RuntimeError, match="out of credits"):
+        prices.parse(["A", "B"], {"status": "error", "code": 429, "message": "out of credits"})
 
 
 def test_only_finished_days_are_used():
@@ -140,3 +139,11 @@ def test_briefing_drops_unknown_symbols_and_sources():
 def test_asset_list_has_no_duplicates():
     symbols = [a["symbol"] for _, a in assets(load_config())]
     assert len(symbols) == len(set(symbols))
+
+
+def test_vault_round_trip_needs_the_passphrase():
+    sealed = vault.encrypt(b"prices", "correct horse battery")
+    assert b"prices" not in sealed
+    assert vault.decrypt(sealed, "correct horse battery") == b"prices"
+    with pytest.raises(SystemExit):
+        vault.decrypt(sealed, "wrong passphrase")

@@ -9,7 +9,7 @@ PRICES = ROOT / "data" / "prices"
 SUMMARIES = ROOT / "data" / "summaries"
 SITE_DATA = ROOT / "site" / "data"
 
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36"
+USER_AGENT = "market-screener/1.0"
 
 
 def load_config() -> dict:
@@ -24,7 +24,7 @@ def assets(config: dict):
 
 
 def legs(asset: dict) -> list[dict]:
-    """The Yahoo series an asset is built from. ETFs are their own single leg."""
+    """The price series an asset is built from. ETFs are their own single leg."""
     return asset.get("legs") or [{"symbol": asset["symbol"], "invert": False}]
 
 

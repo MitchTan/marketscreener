@@ -1,3 +1,6 @@
 __pycache__/
 .pytest_cache/
 .venv/
+# Prices are licensed for personal use. Only encrypted copies may be committed.
+data/
+site/data/

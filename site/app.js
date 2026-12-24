@@ -242,28 +242,69 @@ function renderChips() {
   }, group.short)));
 }
 
-async function load(name) {
-  if (window.SCREENER_DATA) return window.SCREENER_DATA[name];
-  const response = await fetch(`data/${name}.json`, { cache: "no-cache" });
-  if (!response.ok) throw new Error(`${name}: ${response.status}`);
-  return response.json();
+/* The published data is encrypted. pipeline/vault.py is the other half of this. */
+async function decrypt(blob, passphrase) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: blob.slice(0, 16), iterations: 600000 },
+    material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const packed = await crypto.subtle.decrypt({ name: "AES-GCM", iv: blob.slice(16, 28) }, key, blob.slice(28));
+  return new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+}
+function askPassphrase(blob, message) {
+  const input = el("input", { type: "password", id: "passphrase", autocomplete: "current-password", required: true });
+  const status = el("p", { class: "muted small", role: "status" }, message);
+  const button = el("button", { class: "primary" }, "Open");
+  $("unlock").replaceChildren(el("form", { onsubmit: async (event) => {
+    event.preventDefault();
+    const passphrase = input.value.trim();
+    button.disabled = true;
+    try {
+      const data = await decrypt(blob, passphrase);
+      localStorage.setItem("passphrase", passphrase);
+      $("unlock").hidden = true;
+      render(data);
+    } catch {
+      status.textContent = "That passphrase did not work. Try again.";
+      button.disabled = false;
+      input.select();
+    }
+  } }, el("label", { for: "passphrase" }, "Passphrase"), input, button, status));
+  $("unlock").hidden = false;
+  document.querySelector(".tabs").hidden = $("chips").hidden = true;
 }
 async function start() {
-  const [prices, headlines, briefing] = await Promise.allSettled(["screener", "news", "summary"].map(load));
-  if (prices.status === "rejected") {
+  if (window.SCREENER_DATA) return render(window.SCREENER_DATA);
+  let blob;
+  try {
+    const response = await fetch("data/bundle.enc", { cache: "no-cache" });
+    if (!response.ok) throw new Error(response.status);
+    blob = await response.arrayBuffer();
+  } catch {
     $("notice").textContent = "Prices could not be loaded. Check your connection and reload.";
     $("notice").hidden = false;
     return;
   }
-  screen = prices.value;
-  news = headlines.value ?? { assets: {} };
-  summary = briefing.value ?? null;
+  const saved = localStorage.getItem("passphrase");
+  if (!saved) return askPassphrase(blob, "You only need to enter this once on this device.");
+  let data;
+  try { data = await decrypt(blob, saved); }
+  catch { return askPassphrase(blob, "The passphrase has changed. Enter the new one."); }
+  render(data);
+}
+function render(data) {
+  document.querySelector(".tabs").hidden = false;
+  $("chips").hidden = state.view === "briefing";
+  $("notice").hidden = true;
+  screen = data.screener;
+  news = data.news ?? { assets: {} };
+  summary = data.summary ?? null;
   bySymbol = Object.fromEntries(screen.groups.flatMap((group) => group.assets).map((asset) => [asset.symbol, asset]));
   $("asof").textContent = `Close of ${day(screen.as_of, { weekday: "short" })}`;
   if (Date.now() - new Date(screen.as_of) > 5 * 864e5) {
     $("notice").textContent = `These prices are from ${day(screen.as_of, { year: "numeric" })}. The daily update may have stopped.`;
     $("notice").hidden = false;
   }
+  if (data.banner) { $("notice").textContent = data.banner; $("notice").hidden = false; }
   renderChips(); renderMarkets(); renderBriefing(); renderNews();
 }
 

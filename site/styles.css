@@ -110,3 +110,9 @@ body:has(dialog[open]) { overflow: hidden; }
 .stats thead th { border: 0; color: var(--muted); font-size: 13px; }
 .stats th:first-child { text-align: left; }
 .sheet-body h3 { margin-top: 20px; font-size: 15px; }
+
+#unlock form { display: grid; gap: 10px; max-width: 320px; margin: 48px auto; }
+#unlock label { font-weight: 600; }
+#unlock input { font: inherit; font-size: 16px; min-height: 44px; padding: 0 12px; color: var(--ink); background: var(--raised); border: 1px solid var(--muted); border-radius: 8px; }
+.primary { min-height: 44px; border-radius: 8px; background: var(--ink); color: var(--bg); font-weight: 600; }
+.primary:disabled { opacity: .6; }

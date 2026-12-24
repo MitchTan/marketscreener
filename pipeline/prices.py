@@ -1,11 +1,11 @@
-"""Step 1: keep a local daily price history, pulling only what is missing.
+"""Step 1: keep a daily price history, pulling only what is missing.
 
-Each Yahoo series has one CSV in data/prices. The first run downloads about
-three years. Later runs download the last month and merge it in. Closes are
-adjusted for splits, not dividends, so they match what Yahoo and most quote
-screens show.
+Prices come from Twelve Data. Each series has one CSV in data/prices. The first
+run downloads about three years. Later runs download the last month and merge
+it in. Closes are adjusted for splits, not dividends, to match quote screens.
 """
 import csv
+import os
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -15,61 +15,66 @@ import requests
 
 from .common import USER_AGENT, assets, legs, load_config, price_file
 
-HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+URL = "https://api.twelvedata.com/time_series"
+# The free plan allows 8 symbols a minute and 800 a day.
+BATCH = 8
+PAUSE = 61
 FULL_DAYS = 3 * 365 + 30
 RECENT_DAYS = 31
 # A stored close and a fresh close for the same day should agree. A bigger gap
-# means Yahoo restated the history, usually for a split.
+# means the history was restated, usually for a split.
 RESTATED = 0.02
-# Stop early when Yahoo is refusing everything, rather than retrying every ticker.
-GIVE_UP_AFTER = 3
-
-
-def parse_chart(payload: dict) -> dict[date, float]:
-    """Turn Yahoo's chart response into {local trading date: close}."""
-    result = payload["chart"]["result"][0]
-    tz = ZoneInfo(result["meta"]["exchangeTimezoneName"])
-    closes = result["indicators"]["quote"][0].get("close") or []
-    series = {}
-    for stamp, close in zip(result.get("timestamp") or [], closes):
-        if close is not None and close > 0:
-            day = datetime.fromtimestamp(stamp, tz).date()
-            if day.weekday() < 5:
-                series[day] = float(close)
-    return series
 
 
 def last_complete_day(now: datetime) -> date:
-    """Yesterday in London.
-
-    Yahoo's FX day runs midnight to midnight in London, which is the last of
-    our markets to finish. Once a date is over there, its US session is too.
-    """
+    """Yesterday in London. By then the US session and the FX day are both over."""
     return now.astimezone(ZoneInfo("Europe/London")).date() - timedelta(days=1)
 
 
-def fetch(session: requests.Session, symbol: str, days: int) -> dict[date, float]:
-    now = datetime.now(timezone.utc)
-    params = {
-        "period1": int((now - timedelta(days=days)).timestamp()),
-        "period2": int(now.timestamp()),
-        "interval": "1d",
-    }
-    error = None
-    for attempt in range(4):
-        host = HOSTS[attempt % len(HOSTS)]
-        try:
-            response = session.get(
-                f"https://{host}/v8/finance/chart/{symbol}", params=params, timeout=20
-            )
-            response.raise_for_status()
-            series = parse_chart(response.json())
-            cutoff = last_complete_day(now)
-            return {day: close for day, close in series.items() if day <= cutoff}
-        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
-            error = exc
-            time.sleep(2 ** attempt)
-    raise RuntimeError(f"{symbol}: {error}")
+def parse(symbols: list[str], payload: dict) -> tuple[dict, dict]:
+    """Split a response into {symbol: {date: close}} and {symbol: error}."""
+    if payload.get("status") == "error" and len(symbols) > 1:
+        raise RuntimeError(payload.get("message", "request failed"))
+    results = {symbols[0]: payload} if len(symbols) == 1 else payload
+    good, errors = {}, {}
+    for symbol in symbols:
+        result = results.get(symbol) or {}
+        series = {}
+        for row in result.get("values") or []:
+            day = date.fromisoformat(row["datetime"][:10])
+            if day.weekday() < 5 and float(row["close"]) > 0:
+                series[day] = float(row["close"])
+        if series:
+            good[symbol] = series
+        else:
+            errors[symbol] = result.get("message", "no prices returned")
+    return good, errors
+
+
+class Client:
+    def __init__(self, key: str):
+        self.session = requests.Session()
+        self.session.headers.update({"Authorization": f"apikey {key}", "User-Agent": USER_AGENT})
+        self.used = False
+
+    def fetch(self, symbols: list[str], days: int) -> tuple[dict, dict]:
+        """Download up to BATCH symbols, waiting out the per-minute limit first."""
+        now = datetime.now(timezone.utc)
+        cutoff = last_complete_day(now)
+        for attempt in range(2):
+            if self.used:
+                time.sleep(PAUSE)
+            self.used = True
+            try:
+                response = self.session.get(URL, timeout=60, params={
+                    "symbol": ",".join(symbols), "interval": "1day", "adjust": "splits",
+                    "start_date": (now.date() - timedelta(days=days)).isoformat(), "outputsize": 5000,
+                })
+                good, errors = parse(symbols, response.json())
+                return {s: {d: c for d, c in v.items() if d <= cutoff} for s, v in good.items()}, errors
+            except (requests.RequestException, ValueError, KeyError, RuntimeError) as exc:
+                error = exc
+        return {}, {symbol: str(error) for symbol in symbols}
 
 
 def read_series(symbol: str) -> dict[date, float]:
@@ -95,39 +100,45 @@ def restated(old: dict[date, float], new: dict[date, float]) -> bool:
     return not shared or any(abs(new[d] / old[d] - 1) > RESTATED for d in shared)
 
 
-def update(session: requests.Session, symbol: str) -> None:
-    old = read_series(symbol)
-    if old:
-        recent = fetch(session, symbol, RECENT_DAYS)
-        if not restated(old, recent):
-            write_series(symbol, {**old, **recent})
-            return
-        print(f"{symbol}: history gap or restatement, downloading it again")
-    write_series(symbol, fetch(session, symbol, FULL_DAYS))
+def batches(items: list[str]):
+    return (items[i:i + BATCH] for i in range(0, len(items), BATCH))
+
+
+def update(client: Client, symbols: list[str]) -> dict[str, str]:
+    """Bring every symbol up to date. Returns the ones that failed, with the reason."""
+    failed = {}
+    full = [symbol for symbol in symbols if not read_series(symbol)]
+    for batch in batches([symbol for symbol in symbols if symbol not in full]):
+        good, errors = client.fetch(batch, RECENT_DAYS)
+        failed |= errors
+        for symbol, recent in good.items():
+            old = read_series(symbol)
+            if restated(old, recent):
+                print(f"{symbol}: history gap or restatement, downloading it again")
+                full.append(symbol)
+            else:
+                write_series(symbol, {**old, **recent})
+    for batch in batches(full):
+        good, errors = client.fetch(batch, FULL_DAYS)
+        failed |= errors
+        for symbol, series in good.items():
+            write_series(symbol, series)
+    return failed
 
 
 def main() -> None:
     config = load_config()
-    symbols = {config["calendar_symbol"]: None}
+    wanted = {config["calendar_symbol"]: None}
     for _, asset in assets(config):
-        symbols.update((leg["symbol"], None) for leg in legs(asset))
+        wanted.update((leg["symbol"], None) for leg in legs(asset))
+    target = last_complete_day(datetime.now(timezone.utc))
+    symbols = [s for s in wanted if max(read_series(s), default=date.min) < target]
 
-    session = requests.Session()
-    session.headers["User-Agent"] = USER_AGENT
-    failed, in_a_row = [], 0
-    for symbol in symbols:
-        try:
-            update(session, symbol)
-            in_a_row = 0
-        except RuntimeError as exc:
-            failed.append(symbol)
-            in_a_row += 1
-            print(exc, file=sys.stderr)
-            if in_a_row == GIVE_UP_AFTER:
-                sys.exit("Yahoo is refusing requests. The published page is unchanged.")
-        time.sleep(0.25)
-    print(f"Prices: {len(symbols) - len(failed)} of {len(symbols)} updated")
-    if len(failed) > len(symbols) * 0.2:
+    failed = update(Client(os.environ["TWELVE_DATA_API_KEY"]), symbols)
+    for symbol, reason in failed.items():
+        print(f"{symbol}: {reason}", file=sys.stderr)
+    print(f"Prices: {len(symbols) - len(failed)} updated, {len(failed)} failed, {len(wanted) - len(symbols)} already current")
+    if len(failed) > len(wanted) * 0.2:
         sys.exit("Too many price downloads failed. The published page is unchanged.")
 
 
