@@ -71,7 +71,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements.txt
-      - name: Open the stored history
+      - id: open
+        name: Open the stored history
         run: |
           mkdir -p /tmp/store
           if git ls-remote --exit-code origin refs/heads/data > /dev/null; then
@@ -89,6 +90,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
       - name: Save the history
+        # Runs after a failure too, so prices already downloaded are kept.
+        if: ${{ !cancelled() && steps.open.outcome == 'success' }}
         # The data branch holds one commit that is replaced each day, so the
         # repository does not grow.
         run: |

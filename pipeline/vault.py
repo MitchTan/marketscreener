@@ -59,7 +59,9 @@ def main() -> None:
     store = Path(sys.argv[2])
     if command == "save":
         files = {str(path.relative_to(ROOT)): path.read_text() for path in stored_files()}
-        files["site/data/news.json"] = (SITE_DATA / "news.json").read_text()
+        news = SITE_DATA / "news.json"
+        if news.exists():
+            files["site/data/news.json"] = news.read_text()
         store.parent.mkdir(parents=True, exist_ok=True)
         store.write_bytes(encrypt(json.dumps(files).encode(), passphrase))
     elif command == "open" and store.exists():
