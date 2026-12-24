@@ -13,7 +13,8 @@ MEASURES = {
     "daily": {"step": 1, "window": 21},
     "weekly": {"step": 5, "window": 42},
 }
-SHOWN = 504  # two years, for the chart and for the mean and standard deviation
+SHOWN = 1260  # five years, for the chart
+STATS = 504  # two years, for the mean and standard deviation
 
 
 def changes(closes: list[float | None], step: int) -> list[float | None]:
@@ -51,17 +52,16 @@ def rolling(members: list[list[float | None]], step: int, window: int) -> list[f
 
 def measure(members: list[list[float | None]], step: int, window: int) -> dict:
     history = rolling(members, step, window)
-    values = history[-SHOWN:]
-    known = [value for value in values if value is not None]
+    known = [value for value in history[-STATS:] if value is not None]
     mean = statistics.fmean(known) if known else None
     sd = statistics.stdev(known) if len(known) > 1 else None
-    latest = values[-1] if values else None
+    latest = history[-1] if history else None
     return {
         "latest": None if latest is None else round(latest, 3),
         "mean": None if mean is None else round(mean, 3),
         "sd": None if sd is None else round(sd, 3),
         "z": None if latest is None or not sd else round((latest - mean) / sd, 2),
-        "chart": [None if value is None else round(value, 3) for value in values],
+        "chart": [None if value is None else round(value, 3) for value in history[-SHOWN:]],
         "history": [None if value is None else round(value, 3) for value in history],
     }
 

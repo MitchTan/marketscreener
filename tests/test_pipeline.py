@@ -185,7 +185,7 @@ def test_average_correlation_equals_the_mean_over_pairs():
 
 
 def test_rolling_correlation_ends_on_the_latest_window():
-    a, b = (list(walk(weekdays(700), seed).values()) for seed in (1, 2))
+    a, b = (list(walk(weekdays(1500), seed).values()) for seed in (1, 2))
     for name, spec in correlation.MEASURES.items():
         step, window = spec["step"], spec["window"]
         out = correlation.measure([a, b], step, window)
@@ -193,6 +193,7 @@ def test_rolling_correlation_ends_on_the_latest_window():
         assert out["latest"] == pytest.approx(statistics.correlation(x, y), abs=1e-3)
         assert len(out["chart"]) == correlation.SHOWN
         assert out["history"][-correlation.SHOWN:] == out["chart"]
+        assert out["mean"] == pytest.approx(statistics.fmean(out["history"][-correlation.STATS:]), abs=1e-3)
         assert out["z"] == pytest.approx((out["latest"] - out["mean"]) / out["sd"], abs=0.05)
 
 

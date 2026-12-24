@@ -88,6 +88,7 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; font-varian
 .very-low { background: rgb(var(--cold) / .5); font-weight: 700; }
 .spark .over, .chart .over { fill: rgb(var(--up) / .35); stroke: none; }
 .spark .under, .chart .under { fill: rgb(var(--down) / .35); stroke: none; }
+.spark.corr path:not(.end) { stroke-width: .9; }
 .spark .zero, .chart .zero { stroke: var(--ink); stroke-width: 1; }
 .spark .mean { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .chart .line.dense { stroke: var(--spark); stroke-width: .7; }

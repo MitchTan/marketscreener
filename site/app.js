@@ -100,7 +100,9 @@ function zeroFill(values, x, y) {
     return svg("path", { class: name, d: path });
   });
 }
-function correlationSpark(values, mean) {
+function correlationSpark(daily, mean) {
+  /* One point a week, counted back from the latest, is all this width can show. */
+  const values = daily.filter((_, i) => (daily.length - 1 - i) % 5 === 0);
   const { low, span } = range([...values, 0]);
   const x = (i) => 1 + (i / (values.length - 1)) * 56, y = (v) => 25 - ((v - low) / span) * 22;
   const node = svg("svg", { class: "spark corr", viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
@@ -356,7 +358,7 @@ function renderInsights() {
       el("p", {}, "How closely assets move together, from \u22121 (opposite) to 1 (in step). \u201cVs mean\u201d is how far the latest value is from its two-year mean. Charts are green above zero and red below, with the mean dashed.")),
     ...MEASURES.map(([id, title]) => el("div", { class: "group" }, el("h3", {}, title),
       el("table", { class: "screen insight" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Group"), el("th", { scope: "col", class: "c-wide", style: "text-align:left" }, "2Y"),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Group"), el("th", { scope: "col", class: "c-wide", style: "text-align:left" }, "5Y"),
           el("th", { scope: "col", class: "c-move" }, "Latest"), el("th", { scope: "col", class: "c-move" }, "Vs mean"))),
         el("tbody", {}, data.items.map((item) => el("tr", { onclick: () => openCorrelation(item) },
           el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, item.label)),
