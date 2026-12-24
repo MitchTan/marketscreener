@@ -36,13 +36,22 @@ jobs:
       - run: python -m pytest -q
       - id: check
         name: Check that the secrets are set
+        # Prints only whether each one is set, never its value.
         env:
-          READY: ${{ secrets.TWELVE_DATA_API_KEY != '' && secrets.PAGE_PASSPHRASE != '' }}
+          HAS_TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY != '' }}
+          HAS_PAGE_PASSPHRASE: ${{ secrets.PAGE_PASSPHRASE != '' }}
+          HAS_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
         run: |
-          echo "ready=$READY" >> "$GITHUB_OUTPUT"
-          if [ "$READY" != true ]; then
-            echo "::notice::Add the TWELVE_DATA_API_KEY and PAGE_PASSPHRASE secrets to start the daily update."
-          fi
+          env | grep '^HAS_'
+          ready=true
+          for name in TWELVE_DATA_API_KEY PAGE_PASSPHRASE; do
+            has="HAS_$name"
+            if [ "${!has}" != true ]; then
+              echo "::notice::Add the $name repository secret to start the daily update."
+              ready=false
+            fi
+          done
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
 
   update:
     needs: test
