@@ -71,6 +71,13 @@ The files appear in `data/prices`, which git ignores. Keep it that way, because 
    everything with the new one. Nothing is downloaded again.
 4. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
 
+## Counting visits
+
+Put a [GoatCounter](https://www.goatcounter.com) site code in the `visit-counter` tag in `site/index.html`. The page then
+counts two events: `unlocked` when the screener opens, and `locked` when someone only reaches the passphrase box. It sends
+no names and no passphrase. Open the page once with `#nocount` at the end of the address to leave a browser out, or
+`#count` to put it back.
+
 ## Changing the assets
 
 Edit `config/assets.json`. Each asset needs a Twelve Data ticker, a name and a news search. FX pairs list the USD rates they

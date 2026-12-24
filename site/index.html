@@ -8,6 +8,8 @@
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141617" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-title" content="Screener">
+<!-- The GoatCounter site code, such as "mycode" for mycode.goatcounter.com. Leave it empty to count nothing. -->
+<meta name="visit-counter" content="">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -28,6 +30,7 @@
   <div class="chips" id="chips" role="group" aria-label="Asset class"></div>
 </header>
 <main>
+  <p id="counting" class="notice" role="status" hidden></p>
   <p id="notice" class="notice" hidden></p>
   <section id="unlock" hidden></section>
   <section id="markets" role="tabpanel" aria-labelledby="tab-markets"></section>

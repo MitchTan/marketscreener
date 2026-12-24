@@ -484,6 +484,25 @@ async function loadHistory(file) {
   return decrypt(await response.arrayBuffer(), unlockedWith);
 }
 let unlockedWith;
+
+/* Counts visits by loading a one-pixel image, so no outside script runs beside the saved passphrase.
+   Opening the page with #nocount at the end leaves that browser out, and #count puts it back. */
+function countVisit(name) {
+  const code = document.querySelector('meta[name="visit-counter"]')?.content;
+  if (!/^[a-z0-9-]+$/i.test(code ?? "") || localStorage.getItem("nocount")) return;
+  const query = new URLSearchParams({ p: name, t: name, e: "true", rnd: Math.random().toString(36).slice(2) });
+  const pixel = new Image();
+  pixel.referrerPolicy = "no-referrer";
+  pixel.src = `https://${code}.goatcounter.com/count?${query}`;
+}
+function countingChoice() {
+  if (location.hash === "#nocount") localStorage.setItem("nocount", "1");
+  else if (location.hash === "#count") localStorage.removeItem("nocount");
+  else return;
+  $("counting").textContent = `Visits from this browser are ${location.hash === "#nocount" ? "not " : ""}counted.`;
+  $("counting").hidden = false;
+  history.replaceState(null, "", location.pathname + location.search);
+}
 function askPassphrase(blob, message) {
   const input = el("input", { type: "password", id: "passphrase", autocomplete: "current-password", required: true });
   const status = el("p", { class: "muted small", role: "status" }, message);
@@ -498,6 +517,7 @@ function askPassphrase(blob, message) {
       localStorage.setItem("passphrase", passphrase);
       $("unlock").hidden = true;
       render(data);
+      countVisit("unlocked");
     } catch {
       status.textContent = "That passphrase did not work. Try again.";
       button.disabled = false;
@@ -520,12 +540,13 @@ async function start() {
     return;
   }
   const saved = localStorage.getItem("passphrase");
-  if (!saved) return askPassphrase(blob, "You only need to enter this once on this device.");
+  if (!saved) { countVisit("locked"); return askPassphrase(blob, "You only need to enter this once on this device."); }
   let data;
   try { data = await decrypt(blob, saved); }
-  catch { return askPassphrase(blob, "The passphrase has changed. Enter the new one."); }
+  catch { countVisit("locked"); return askPassphrase(blob, "The passphrase has changed. Enter the new one."); }
   unlockedWith = saved;
   render(data);
+  countVisit("unlocked");
 }
 function render(data) {
   document.querySelector(".tabs").hidden = false;
@@ -551,4 +572,6 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && screen && !window.SCREENER_DATA && !$("sheet").open && Date.now() - loadedAt > 36e5) { loadedAt = Date.now(); start(); }
 });
 let loadedAt = Date.now();
+countingChoice();
+addEventListener("hashchange", countingChoice);
 start();
