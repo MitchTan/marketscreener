@@ -73,6 +73,9 @@ jobs:
       - run: pip install -r requirements.txt
       - id: open
         name: Open the stored history
+        env:
+          # Only needed for the one run after PAGE_PASSPHRASE changes.
+          PAGE_PASSPHRASE_OLD: ${{ secrets.PAGE_PASSPHRASE_OLD }}
         run: |
           mkdir -p /tmp/store
           if git ls-remote --exit-code origin refs/heads/data > /dev/null; then

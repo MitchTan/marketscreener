@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipeline import correlation, news, prices, screen, summary, vault
-from pipeline.common import assets, load_config
+from pipeline import correlation, news, prices, screen, spread, summary, vault
+from pipeline.common import assets, load_config, series_symbols
 
 
 def weekdays(n, end=date(2026, 12, 23)):
@@ -146,8 +146,17 @@ def test_vault_round_trip_needs_the_passphrase():
     sealed = vault.encrypt(b"prices", "correct horse battery")
     assert b"prices" not in sealed
     assert vault.decrypt(sealed, "correct horse battery") == b"prices"
-    with pytest.raises(SystemExit):
+    with pytest.raises(vault.InvalidTag):
         vault.decrypt(sealed, "wrong passphrase")
+
+
+def test_store_opens_with_the_previous_passphrase_after_a_change():
+    sealed = vault.encrypt(b"history", "the old passphrase")
+    assert vault.open_store(sealed, "the new passphrase", "the old passphrase") == b"history"
+    assert vault.open_store(sealed, "the old passphrase", "") == b"history"
+    for old in ("", "some other phrase"):
+        with pytest.raises(SystemExit):
+            vault.open_store(sealed, "the new passphrase", old)
 
 
 def test_quality_log_flags_gaps_and_jumps_without_prices(capsys):
@@ -191,8 +200,7 @@ def test_rolling_correlation_ends_on_the_latest_window():
         out = correlation.measure([a, b], step, window)
         x, y = ([v[i] / v[i - step] - 1 for i in range(len(v) - window, len(v))] for v in (a, b))
         assert out["latest"] == pytest.approx(statistics.correlation(x, y), abs=1e-3)
-        assert len(out["chart"]) == correlation.SHOWN
-        assert out["history"][-correlation.SHOWN:] == out["chart"]
+        assert out["chart"][-3:] == [out["history"][-11], out["history"][-6], out["history"][-1]]
         assert out["mean"] == pytest.approx(statistics.fmean(out["history"][-correlation.STATS:]), abs=1e-3)
         assert out["z"] == pytest.approx((out["latest"] - out["mean"]) / out["sd"], abs=0.05)
 
@@ -229,8 +237,49 @@ def test_long_series_go_to_their_own_files():
     late = {d: v for d, v in walk(days, 2).items() if d >= days[100]}
     built = screen.build(config(ETF, {"symbol": "X", "name": "X"}), {"SPY": walk(days, 1), "X": late})
     files = screen.split_history(built)
-    assert set(files) == {"SPY", "X", "corr-g"}
+    assert set(files) == {"SPY", "X", "corr-g"}  # two assets are too few for dispersion
     assert files["X"]["dates"][0] == days[100].isoformat() and len(files["X"]["values"]) == 600
     assert files["corr-g"]["daily"]["dates"][-1] == days[-1].isoformat()
     assert len(files["corr-g"]["weekly"]["dates"]) == len(files["corr-g"]["weekly"]["values"])
     assert "history" not in built["groups"][0]["assets"][0] and "calendar" not in built
+
+
+def test_dispersion_is_the_spread_of_returns_around_their_average():
+    rows = [[0.01, None], [0.02, 0.01], [0.06, 0.03], [-0.01, 0.02]]
+    out = spread.cross_section(rows)
+    assert out[0] == pytest.approx(statistics.stdev([0.01, 0.02, 0.06, -0.01]))
+    assert out[1] == pytest.approx(statistics.stdev([0.01, 0.03, 0.02]))
+    assert spread.cross_section([[0.01], [0.02], [None]]) == [None]
+
+
+def test_gap_and_weekly_smoothing():
+    out = spread.gap([[0.03], [0.01]], [[0.005]])
+    assert out == [pytest.approx(0.015)]
+    assert spread.smooth([None, 1, 2, 3, 4, 5]) == [None] * 5 + [3]
+
+
+@pytest.mark.parametrize("centred", [True, False])
+def test_standardise_uses_only_the_previous_two_years(centred):
+    rng = random.Random(7)
+    values = [None] * 10 + [rng.gauss(2, 1) for _ in range(1200)]
+    out, mean, sd = spread.standardise(values, centred)
+    assert out[10 + spread.MIN_STATS - 2] is None and out[10 + spread.MIN_STATS - 1] is not None
+    for i in (900, len(values) - 1):
+        window = values[i - spread.STATS + 1:i + 1]
+        base = statistics.fmean(window) if centred else 0
+        assert out[i] == pytest.approx((values[i] - base) / statistics.stdev(window))
+    assert out[:900] == spread.standardise(values[:900], centred)[0]
+
+
+def test_insights_cover_every_configured_item():
+    cfg = load_config()
+    days = weekdays(900)
+    built = screen.build(cfg, {s: walk(days, i) for i, s in enumerate(series_symbols(cfg))})
+    insights = built["insights"]
+    assert [i["id"] for i in insights["dispersion"]] == [g["id"] for g in cfg["groups"]]
+    assert [i["id"] for i in insights["cyclicals"]] == ["countries", "sectors"]
+    files = screen.split_history(built)
+    for kind in ("dispersion", "cyclicals"):
+        for item in insights[kind]:
+            assert item["z"] == item["chart"][-1] == files[f"{kind}-{item['id']}"]["z"]["values"][-1]
+            assert "history" not in item

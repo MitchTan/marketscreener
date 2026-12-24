@@ -5,7 +5,6 @@ pair's figure is the plain correlation between its two series.
 """
 import math
 import statistics
-from datetime import date
 
 # Weekly moves are 5-day changes taken every day, so a two-month window has 42
 # overlapping observations rather than 8 or 9 separate weeks.
@@ -13,8 +12,13 @@ MEASURES = {
     "daily": {"step": 1, "window": 21},
     "weekly": {"step": 5, "window": 42},
 }
-SHOWN = 1260  # five years, for the chart
+SHOWN = 2521  # ten years, for the small charts
 STATS = 504  # two years, for the mean and standard deviation
+
+
+def sampled(values: list) -> list:
+    """The last ten years, one point a week counted back from the latest. The small charts can show no more."""
+    return values[-SHOWN:][::-1][::5][::-1]
 
 
 def changes(closes: list[float | None], step: int) -> list[float | None]:
@@ -61,12 +65,12 @@ def measure(members: list[list[float | None]], step: int, window: int) -> dict:
         "mean": None if mean is None else round(mean, 3),
         "sd": None if sd is None else round(sd, 3),
         "z": None if latest is None or not sd else round((latest - mean) / sd, 2),
-        "chart": [None if value is None else round(value, 3) for value in history[-SHOWN:]],
+        "chart": sampled([None if value is None else round(value, 3) for value in history]),
         "history": [None if value is None else round(value, 3) for value in history],
     }
 
 
-def correlations(config: dict, aligned: dict[str, list[float | None]], calendar: list[date]) -> dict:
+def correlations(config: dict, aligned: dict[str, list[float | None]]) -> list[dict]:
     items = [
         {"id": g["id"], "name": g["name"], "label": g["short"], "members": [a["symbol"] for a in g["assets"]],
          "note": f"Average over every pair of the {len(g['assets'])} assets"}
@@ -76,11 +80,8 @@ def correlations(config: dict, aligned: dict[str, list[float | None]], calendar:
         {"id": p["id"], "name": p["name"], "label": p.get("label", p["name"]), "members": p["symbols"], "note": p["note"]}
         for p in config.get("correlation_pairs", [])
     ]
-    return {
-        "dates": [day.isoformat() for day in calendar[-SHOWN:]],
-        "items": [
-            {k: item[k] for k in ("id", "name", "label", "note")}
-            | {name: measure([aligned[s] for s in item["members"]], **spec) for name, spec in MEASURES.items()}
-            for item in items
-        ],
-    }
+    return [
+        {k: item[k] for k in ("id", "name", "label", "note")}
+        | {name: measure([aligned[s] for s in item["members"]], **spec) for name, spec in MEASURES.items()}
+        for item in items
+    ]

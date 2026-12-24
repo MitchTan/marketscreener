@@ -4,6 +4,10 @@
   {"id": "eq-us-rates", "name": "Equities vs US rates", "label": "Eq vs US rates", "note": "Global equities (ACWI) against 7-10 year US Treasuries (IEF)", "symbols": ["ACWI", "IEF"]},
   {"id": "eq-global-rates", "name": "Equities vs global rates", "label": "Eq vs global rates", "note": "Global equities (ACWI) against non-US bonds, currency-hedged (BNDX)", "symbols": ["ACWI", "BNDX"]}
  ],
+ "cyclical_pairs": [
+  {"id": "countries", "name": "US vs Singapore", "label": "US vs SG", "cyclical": ["SPY"], "defensive": ["EWS"]},
+  {"id": "sectors", "name": "US cyclical vs defensive sectors", "label": "US sectors", "cyclical": ["XLY", "XLF", "XLI", "XLB", "XLK", "XLE"], "defensive": ["XLP", "XLV", "XLU"]}
+ ],
  "groups": [
   {"id": "countries", "name": "Country equities", "short": "Countries", "note": "US-listed country ETFs, in USD",
    "assets": [

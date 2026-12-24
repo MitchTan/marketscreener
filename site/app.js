@@ -3,11 +3,17 @@
 const HORIZONS = [["1d", "1D", "1 day"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"]];
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["markets", "briefing", "insights", "news"];
-const WITH_CHIPS = ["markets", "news"];
+const WITH_CHIPS = ["markets", "insights", "news"];
 const BIG_MOVE = 1.5; // standard deviations
 const MEASURES = [["daily", "1-month correlation of daily moves", "1M daily"], ["weekly", "2-month correlation of weekly moves", "2M weekly"]];
-const RANGES = [["1M", 21, "1 month"], ["3M", 63, "3 months"], ["6M", 126, "6 months"], ["1Y", 252, "1 year"], ["5Y", 1260, "5 years"], ["Full", Infinity, ""]];
-const state = { view: "markets", range: "Full", group: "all", sort: null, descending: true, bigOnly: false };
+const RANGES = {
+  "1M": [21, "1 month"], "3M": [63, "3 months"], "6M": [126, "6 months"], "1Y": [252, "1 year"],
+  "3Y": [756, "3 years"], "5Y": [1260, "5 years"], "10Y": [2520, "10 years"], Full: [Infinity, ""],
+};
+const PRICE_RANGES = ["1M", "3M", "6M", "1Y", "5Y", "Full"];
+const INSIGHT_RANGES = ["1Y", "3Y", "5Y", "10Y"];
+const WEEKLY = 5; // the small Insights charts hold one point for every 5 days
+const state = { view: "markets", range: "Full", insightRange: "3Y", group: "all", sort: null, descending: true, bigOnly: false };
 let screen, news, summary, bySymbol;
 
 /* Build an element. Text always goes in as text, never as HTML. */
@@ -100,14 +106,18 @@ function zeroFill(values, x, y) {
     return svg("path", { class: name, d: path });
   });
 }
-function correlationSpark(daily, mean) {
-  /* One point a week, counted back from the latest, is all this width can show. */
-  const values = daily.filter((_, i) => (daily.length - 1 - i) % 5 === 0);
+/* The last stretch of a series. step is how many days apart its points are. */
+function lastPart(values, id, step = 1) {
+  const length = RANGES[id][0];
+  return length === Infinity ? values : values.slice(-Math.round(length / step) - 1);
+}
+function zeroSpark(weekly, mean, look = "") {
+  const values = lastPart(weekly, state.insightRange, WEEKLY);
   const { low, span } = range([...values, 0]);
   const x = (i) => 1 + (i / (values.length - 1)) * 56, y = (v) => 25 - ((v - low) / span) * 22;
-  const node = svg("svg", { class: "spark corr", viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
+  const node = svg("svg", { class: `spark corr ${look}`, viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
     ...zeroFill(values, x, y), svg("path", { class: "zero", d: `M0 ${y(0)}H60` }));
-  if (mean !== null) node.append(svg("path", { class: "mean", d: `M0 ${y(mean)}H60` }));
+  if (typeof mean === "number") node.append(svg("path", { class: "mean", d: `M0 ${y(mean)}H60` }));
   node.append(svg("path", { d: linePath(values, x, y) }));
   /* A zero-length line with round ends stays a round dot however the chart is stretched. */
   if (values.at(-1) !== null) node.append(svg("path", { class: "end", d: `M${x(values.length - 1)} ${y(values.at(-1))}h0.01` }));
@@ -236,10 +246,10 @@ function dateTicks(dates) {
     .map((i) => [i, n > 700 ? dates[i].slice(0, 4) : day(dates[i], options)]);
 }
 /* options: name, tone, format, text (shown until you touch the chart), and for correlations mean. */
-function bigChart(values, dates, { name, tone, format, text, mean }) {
+function bigChart(values, dates, { name, tone, format, text, mean, zero, look = "" }) {
   const width = Math.min(document.documentElement.clientWidth, 720) - 24, height = 170;
-  const signedChart = mean !== undefined;
-  const { low, high, span } = range(signedChart ? [...values, 0, mean] : values);
+  const signedChart = zero || mean !== undefined, meanLine = mean !== undefined;
+  const { low, high, span } = range(signedChart ? [...values, 0, mean ?? 0] : values);
   const right = 56, top = 12, bottom = 24;
   const x = (i) => 4 + (i / Math.max(values.length - 1, 1)) * (width - right - 4);
   const y = (v) => top + (1 - (v - low) / span) * (height - top - bottom);
@@ -260,12 +270,14 @@ function bigChart(values, dates, { name, tone, format, text, mean }) {
     node.append(svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, words));
   };
   for (const value of high === low ? [high] : [high, low]) { node.append(across(value, "grid")); label(value, format(value)); }
-  if (signedChart) { label(0, "0"); label(mean, "mean"); }
+  if (signedChart) label(0, "0");
+  if (meanLine) label(mean, "mean");
   for (const [i, words] of dateTicks(dates)) {
     if (x(i) > 20 && x(i) < width - right - 12) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, words));
   }
-  node.append(svg("path", { class: `line ${tone} ${signedChart && values.length > 700 ? "dense" : ""}`, d: linePath(values, x, y) }));
-  if (signedChart) node.append(across(0, "zero"), across(mean, "mean"));
+  node.append(svg("path", { class: `line ${tone} ${signedChart && values.length > 600 ? "dense" : ""}`, d: linePath(values, x, y) }));
+  if (signedChart) node.append(across(0, "zero"));
+  if (meanLine) node.append(across(mean, "mean"));
   node.append(cross, dot);
   if (values.at(-1) !== null) node.append(svg("circle", { class: `last-dot ${tone}`, r: 4, cx: x(values.length - 1), cy: y(values.at(-1)) }));
   const track = (event) => {
@@ -282,25 +294,24 @@ function bigChart(values, dates, { name, tone, format, text, mean }) {
   node.addEventListener("pointermove", track);
   node.addEventListener("pointerleave", reset);
   reset();
-  return el("div", { class: "chart" }, readout, node);
+  return el("div", { class: `chart ${look}` }, readout, node);
 }
 
 /* Range buttons over one or more charts. Starts with the data already on the
    page and swaps in the full history, a separate small file, once it arrives. */
-function rangedCharts(file, starting, draw) {
+function rangedCharts(file, starting, draw, { ids = PRICE_RANGES, selected = state.range, step = 1, onpick = (id) => { state.range = id; } } = {}) {
   const slot = el("div"), buttons = el("div", { class: "ranges", role: "group", "aria-label": "Chart period" });
   const note = el("p", { class: "muted small", role: "status" }, "Loading the full history\u2026");
-  let data = starting;
+  let data = starting, spacing = step;
   const render = () => {
-    const [label, length, words] = RANGES.find(([id]) => id === state.range);
-    buttons.replaceChildren(...RANGES.map(([id]) => el("button", {
-      "aria-pressed": String(id === label), onclick: () => { state.range = id; render(); },
+    buttons.replaceChildren(...ids.map((id) => el("button", {
+      "aria-pressed": String(id === selected), onclick: () => { selected = id; onpick(id); render(); },
     }, id)));
-    const cut = ({ dates, values }) => (length === Infinity ? { dates, values } : { dates: dates.slice(-length - 1), values: values.slice(-length - 1) });
-    slot.replaceChildren(...[draw(data, cut, words)].flat(Infinity));
+    const cut = ({ dates, values }) => ({ dates: lastPart(dates, selected, spacing), values: lastPart(values, selected, spacing) });
+    slot.replaceChildren(...[draw(data, cut, RANGES[selected][1])].flat(Infinity));
   };
   render();
-  loadHistory(file).then((full) => { data = full; note.remove(); render(); })
+  loadHistory(file).then((full) => { data = full; spacing = 1; note.remove(); render(); })
     .catch(() => { note.textContent = "The full history could not be loaded, so this chart stops earlier."; });
   return [buttons, slot, note];
 }
@@ -350,44 +361,85 @@ function zCell(z) {
   const heat = size < 1 ? 0 : 0.12 + (size - 1) * 0.12;
   return el("td", { class: "move" }, el("div", { class: "far", style: `--heat:${heat.toFixed(2)}` }, sd(z)));
 }
+const SPREADS = {
+  dispersion: {
+    title: "Dispersion", look: "neutral", columns: ["1W avg", "Vs normal"],
+    about: "How differently the assets in a group are moving. Each day takes the standard deviation of their returns around the group average, smoothed over a week. The chart shows it in SD from its two-year mean: above zero, assets are moving further apart than usual.",
+    detail: "Each point compares that day with the two years before it.",
+  },
+  cyclicals: {
+    title: "Cyclicals vs defensives", look: "", columns: ["1W gap", "In SD"],
+    about: "The cyclical side\u2019s average daily return less the defensive side\u2019s, smoothed over a week and shown in SD of the past two years. Green means cyclicals are ahead, red means defensives are.",
+    detail: "Each point is divided by the SD of the two years before it. The 1W gap adds up the week\u2019s daily differences.",
+  },
+};
+function insightTable(columns, items, cells) {
+  return el("table", { class: "screen insight" },
+    el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Group"), el("th", { scope: "col", class: "c-wide", style: "text-align:left" }, state.insightRange),
+      columns.map((name) => el("th", { scope: "col", class: "c-move" }, name)))),
+    el("tbody", {}, items.map((item) => {
+      const { open, spark, latest, z } = cells(item);
+      return el("tr", { onclick: open },
+        el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, item.label)),
+        el("td", {}, spark), el("td", { class: "move latest" }, latest), zCell(z));
+    })));
+}
 function renderInsights() {
-  const data = screen.correlations;
-  if (!data) return $("insights").replaceChildren(el("p", { class: "notice" }, "Correlations will appear after the next update."));
+  const data = screen.insights;
+  if (!data) return $("insights").replaceChildren(el("p", { class: "notice" }, "Insights will appear after the next update."));
   $("insights").replaceChildren(
     el("div", { class: "group" }, el("h2", {}, "Rolling correlation"),
       el("p", {}, "How closely assets move together, from \u22121 (opposite) to 1 (in step). \u201cVs mean\u201d is how far the latest value is from its two-year mean. Charts are green above zero and red below, with the mean dashed.")),
     ...MEASURES.map(([id, title]) => el("div", { class: "group" }, el("h3", {}, title),
-      el("table", { class: "screen insight" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Group"), el("th", { scope: "col", class: "c-wide", style: "text-align:left" }, "5Y"),
-          el("th", { scope: "col", class: "c-move" }, "Latest"), el("th", { scope: "col", class: "c-move" }, "Vs mean"))),
-        el("tbody", {}, data.items.map((item) => el("tr", { onclick: () => openCorrelation(item) },
-          el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, item.label)),
-          el("td", {}, correlationSpark(item[id].chart, item[id].mean)),
-          el("td", { class: "move latest" }, corr(item[id].latest)),
-          zCell(item[id].z))))))));
+      insightTable(["Latest", "Vs mean"], data.correlations, (item) => ({
+        open: () => openCorrelation(item), spark: zeroSpark(item[id].chart, item[id].mean), latest: corr(item[id].latest), z: item[id].z,
+      })))),
+    ...Object.entries(SPREADS).map(([kind, spec]) => el("div", { class: "group section" }, el("h2", {}, spec.title), el("p", {}, spec.about),
+      insightTable(spec.columns, data[kind], (item) => ({
+        open: () => openSpread(kind, item), spark: zeroSpark(item.chart, null, spec.look), latest: spreadValue(kind, item.latest), z: item.z,
+      })))));
 }
-function openCorrelation(item) {
-  const sheet = $("sheet"), dates = screen.correlations.dates;
+const spreadValue = (kind, value) => (value === null ? "n/a" : kind === "cyclicals" ? pct(value) : value.toFixed(2) + "%");
+
+function insightSheet(item, file, starting, draw, ...rest) {
+  const sheet = $("sheet");
   sheet.replaceChildren(el("div", { class: "sheet-body" },
     el("div", { class: "sheet-head" },
       el("div", {}, el("h2", { id: "sheet-title" }, item.name), el("p", { class: "muted small" }, item.note)),
       el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
-    rangedCharts(`corr-${item.id}`, Object.fromEntries(MEASURES.map(([id]) => [id, { dates: dates.slice(-item[id].chart.length), values: item[id].chart }])),
-      (data, cut) => MEASURES.map(([id, title]) => {
-        const m = item[id];
-        if (m.latest === null || !m.sd) return [el("h3", {}, title), el("p", { class: "muted" }, "Not enough history yet.")];
-        const part = cut(data[id]);
-        return [el("h3", {}, title), bigChart(part.values, part.dates, {
-          name: `${item.name}, ${title}`, tone: "", format: corr, mean: m.mean, text: `Latest ${corr(m.latest)}, ${sd(m.z)} from the mean`,
-        })];
-      })),
-    el("p", { class: "muted small" }, "The dashed line is the mean of the last two years. In early years a group has fewer assets, because some funds are newer."),
-    el("table", { class: "stats" },
-      el("thead", {}, el("tr", {}, ["Window", "Latest", "Mean", "1 SD is", "Vs mean"].map((text) => el("th", { scope: "col" }, text)))),
-      el("tbody", {}, MEASURES.map(([id, , short]) => el("tr", {}, el("th", { scope: "row" }, short),
-        el("td", {}, corr(item[id].latest)), el("td", {}, corr(item[id].mean)), el("td", {}, corr(item[id].sd)), el("td", {}, sd(item[id].z))))))));
+    rangedCharts(file, starting, draw, { ids: Object.keys(RANGES), selected: state.insightRange, step: WEEKLY, onpick: () => {} }),
+    rest));
   sheet.showModal();
   sheet.scrollTop = 0;
+}
+const starting = (values) => ({ dates: screen.insights.dates.slice(-values.length), values });
+function statsTable(heads, rows) {
+  return el("table", { class: "stats" },
+    el("thead", {}, el("tr", {}, heads.map((text) => el("th", { scope: "col" }, text)))),
+    el("tbody", {}, rows.map(([name, ...cells]) => el("tr", {}, el("th", { scope: "row" }, name), cells.map((cell) => el("td", {}, cell))))));
+}
+function openCorrelation(item) {
+  insightSheet(item, `corr-${item.id}`, Object.fromEntries(MEASURES.map(([id]) => [id, starting(item[id].chart)])),
+    (data, cut) => MEASURES.map(([id, title]) => {
+      const m = item[id];
+      if (m.latest === null || !m.sd) return [el("h3", {}, title), el("p", { class: "muted" }, "Not enough history yet.")];
+      const { values, dates } = cut(data[id]);
+      return [el("h3", {}, title), bigChart(values, dates, {
+        name: `${item.name}, ${title}`, tone: "", format: corr, mean: m.mean, text: `Latest ${corr(m.latest)}, ${sd(m.z)} from the mean`,
+      })];
+    }),
+    el("p", { class: "muted small" }, "The dashed line is the mean of the last two years. In early years a group has fewer assets, because some funds are newer."),
+    statsTable(["Window", "Latest", "Mean", "1 SD is", "Vs mean"], MEASURES.map(([id, , short]) => [short, corr(item[id].latest), corr(item[id].mean), corr(item[id].sd), sd(item[id].z)])));
+}
+function openSpread(kind, item) {
+  const spec = SPREADS[kind], show = (value) => spreadValue(kind, value);
+  insightSheet(item, `${kind}-${item.id}`, { z: starting(item.chart) },
+    (data, cut) => {
+      const { values, dates } = cut(data.z);
+      return bigChart(values, dates, { name: `${item.name}, ${spec.title}`, tone: "", format: sd, zero: true, look: spec.look, text: `Latest ${sd(item.z)}` });
+    },
+    el("p", { class: "muted small" }, spec.detail),
+    statsTable(["", spec.columns[0], "2Y mean", "1 SD is", "In SD"], [["Latest", show(item.latest), show(item.mean), item.sd === null ? "n/a" : item.sd.toFixed(2) + "%", sd(item.z)]]));
 }
 
 function show(view) {
@@ -397,14 +449,19 @@ function show(view) {
     $("tab-" + name).setAttribute("aria-selected", name === view);
   }
   $("chips").hidden = !WITH_CHIPS.includes(view);
+  if (screen) renderChips();
   scrollTo(0, 0);
 }
 function renderChips() {
-  const options = [{ id: "all", short: "All" }, ...screen.groups];
-  $("chips").replaceChildren(...options.map((group) => el("button", {
-    "aria-pressed": String(state.group === group.id),
-    onclick: () => { state.group = group.id; renderChips(); renderMarkets(); renderNews(); scrollTo(0, 0); },
-  }, group.short)));
+  const chip = (words, on, pick) => el("button", { "aria-pressed": String(on), onclick: pick }, words);
+  if (state.view === "insights") {
+    $("chips").setAttribute("aria-label", "Chart period");
+    $("chips").replaceChildren(...INSIGHT_RANGES.map((id) => chip(id, state.insightRange === id, () => { state.insightRange = id; renderChips(); renderInsights(); })));
+    return;
+  }
+  $("chips").setAttribute("aria-label", "Asset class");
+  $("chips").replaceChildren(...[{ id: "all", short: "All" }, ...screen.groups].map((group) => chip(group.short, state.group === group.id,
+    () => { state.group = group.id; renderChips(); renderMarkets(); renderNews(); scrollTo(0, 0); })));
 }
 
 /* The published data is encrypted. pipeline/vault.py is the other half of this. */

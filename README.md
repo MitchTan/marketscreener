@@ -19,6 +19,10 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 - **Rolling correlation.** For a group, the average correlation over every pair of its assets. The one-month figure uses
   21 daily moves. The two-month figure uses 5-day moves taken on each of 42 days, so the weeks overlap. The mean and SD
   it is compared with cover the last two years. FX pairs all share the SGD, which lifts their correlation.
+- **Dispersion.** Each day, the standard deviation of a group's one-day returns around their average, smoothed over 5
+  days. The chart shows how many SDs that is above or below its mean of the previous two years.
+- **Cyclicals vs defensives.** The average one-day return of the cyclical side less that of the defensive side, smoothed
+  over 5 days and divided by its SD of the previous two years. The sides are listed in `config/assets.json`.
 - **FX.** SGD per unit of foreign currency, built from each currency's US dollar rate. Up means a weaker SGD.
 
 ## How it works
@@ -61,7 +65,11 @@ The files appear in `data/prices`, which git ignores. Keep it that way, because 
 
 ## Changing the passphrase
 
-To change it, change the secret and delete the `data` branch. The next run downloads the history again.
+1. Add the current passphrase as a secret named `PAGE_PASSPHRASE_OLD`.
+2. Change `PAGE_PASSPHRASE` to the new one, at least 12 characters.
+3. In **Actions > Daily update**, choose **Run workflow**. It opens the history with the old passphrase and locks
+   everything with the new one. Nothing is downloaded again.
+4. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
 
 ## Changing the assets
 

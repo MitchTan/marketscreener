@@ -61,6 +61,7 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; font-varian
 .insight .c-wide { width: auto; }
 .insight th:first-child { width: 94px; }
 .insight .c-move { width: 62px; }
+.insight thead .c-move { white-space: normal; line-height: 1.2; padding: 4px 0; }
 @media (max-width: 374px) { .screen .c-chart { width: 32px; } .insight .c-wide { width: auto; } }
 @media (min-width: 600px) {
   .screen .c-chart { width: 120px; }
@@ -86,9 +87,11 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; font-varian
 .very-high { background: rgb(var(--hot) / .6); font-weight: 700; }
 .low { background: rgb(var(--cold) / .2); }
 .very-low { background: rgb(var(--cold) / .5); font-weight: 700; }
-.spark .over, .chart .over { fill: rgb(var(--up) / .35); stroke: none; }
-.spark .under, .chart .under { fill: rgb(var(--down) / .35); stroke: none; }
+.spark .over, .chart .over { fill: var(--over, rgb(var(--up) / .35)); stroke: none; }
+.spark .under, .chart .under { fill: var(--under, rgb(var(--down) / .35)); stroke: none; }
 .spark.corr path:not(.end) { stroke-width: .9; }
+.neutral { --over: rgb(var(--far) / .4); --under: rgb(128 128 128 / .3); }
+.section { margin-top: 28px; border-top: 1px solid var(--line); }
 .spark .zero, .chart .zero { stroke: var(--ink); stroke-width: 1; }
 .spark .mean { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .chart .line.dense { stroke: var(--spark); stroke-width: .7; }

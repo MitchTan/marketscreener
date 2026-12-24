@@ -8,8 +8,9 @@ import statistics
 from datetime import date, datetime, timezone
 
 from .common import SITE_DATA, SITE_HISTORY, assets, legs, load_config, series_symbols, write_json
-from .correlation import MEASURES, correlations
+from .correlation import MEASURES, correlations, sampled
 from .prices import read_series
+from .spread import cyclicals, dispersion
 
 HORIZONS = {"1d": 1, "1w": 5, "1m": 21}  # in US trading days
 SD_WINDOW = 504  # two years of trading days
@@ -147,7 +148,12 @@ def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "dates": [day.isoformat() for day in calendar[-CHART_DAYS:]],
         "groups": groups,
-        "correlations": correlations(config, aligned, calendar),
+        "insights": {
+            "dates": sampled([day.isoformat() for day in calendar]),
+            "correlations": correlations(config, aligned),
+            "dispersion": dispersion(config, aligned),
+            "cyclicals": cyclicals(config, aligned),
+        },
         "calendar": [day.isoformat() for day in calendar],
     }
 
@@ -164,8 +170,12 @@ def split_history(screen: dict) -> dict[str, dict]:
     for group in screen["groups"]:
         for asset in group["assets"]:
             files[asset["symbol"]] = dated(asset.pop("history"), calendar)
-    for item in screen["correlations"]["items"]:
+    insights = screen["insights"]
+    for item in insights["correlations"]:
         files[f"corr-{item['id']}"] = {m: dated(item[m].pop("history"), calendar) for m in MEASURES}
+    for kind in ("dispersion", "cyclicals"):
+        for item in insights[kind]:
+            files[f"{kind}-{item['id']}"] = {"z": dated(item.pop("history"), calendar)}
     return files
 
 
@@ -190,8 +200,10 @@ def main() -> None:
     config = load_config()
     series = {symbol: read_series(symbol) for symbol in series_symbols(config)}
     screen = build(config, series)
-    figures = [item[m] for item in screen["correlations"]["items"] for m in ("daily", "weekly")]
-    print(f"Correlations: {sum(f['z'] is not None for f in figures)} of {len(figures)} available")
+    insights = screen["insights"]
+    figures = [item[m] for item in insights["correlations"] for m in MEASURES]
+    figures += insights["dispersion"] + insights["cyclicals"]
+    print(f"Insights: {sum(f['z'] is not None for f in figures)} of {len(figures)} available")
     shutil.rmtree(SITE_HISTORY, ignore_errors=True)
     for name, content in split_history(screen).items():
         write_json(SITE_HISTORY / f"{name}.json", content)

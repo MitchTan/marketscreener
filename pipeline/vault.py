@@ -38,10 +38,23 @@ def encrypt(data: bytes, passphrase: str, salt: bytes | None = None) -> bytes:
 
 
 def decrypt(blob: bytes, passphrase: str) -> bytes:
+    """Raises InvalidTag when the passphrase is wrong."""
+    return gzip.decompress(_key(passphrase, blob[:16]).decrypt(blob[16:28], blob[28:], None))
+
+
+def open_store(blob: bytes, passphrase: str, old: str) -> bytes:
+    """Try the current passphrase, then the previous one. The next save uses the current one."""
     try:
-        return gzip.decompress(_key(passphrase, blob[:16]).decrypt(blob[16:28], blob[28:], None))
+        return decrypt(blob, passphrase)
     except InvalidTag:
-        sys.exit("The stored history was saved with a different PAGE_PASSPHRASE.")
+        if not old:
+            sys.exit("PAGE_PASSPHRASE has changed. Add the previous one as a PAGE_PASSPHRASE_OLD secret and run again.")
+    try:
+        data = decrypt(blob, old)
+    except InvalidTag:
+        sys.exit("Neither PAGE_PASSPHRASE nor PAGE_PASSPHRASE_OLD opens the stored history.")
+    print("Passphrase change: opened with the old one, and saving with the new one.")
+    return data
 
 
 def stored_files() -> list[Path]:
@@ -72,7 +85,7 @@ def main() -> None:
         store.parent.mkdir(parents=True, exist_ok=True)
         store.write_bytes(encrypt(json.dumps(files).encode(), passphrase))
     elif command == "open" and store.exists():
-        for name, text in json.loads(decrypt(store.read_bytes(), passphrase)).items():
+        for name, text in json.loads(open_store(store.read_bytes(), passphrase, os.environ.get("PAGE_PASSPHRASE_OLD", "").strip())).items():
             path = ROOT / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
