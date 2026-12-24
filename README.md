@@ -73,10 +73,14 @@ The files appear in `data/prices`, which git ignores. Keep it that way, because 
 
 ## Counting visits
 
-Put a [GoatCounter](https://www.goatcounter.com) site code in the `visit-counter` tag in `site/index.html`. The page then
-counts two events: `unlocked` when the screener opens, and `locked` when someone only reaches the passphrase box. It sends
-no names and no passphrase. Open the page once with `#nocount` at the end of the address to leave a browser out, or
-`#count` to put it back.
+The page keeps plain totals on [Abacus](https://v2.jasoncameron.dev/abacus), a free counting service that needs no account.
+It counts each time the screener opens, the devices per day, and how often the passphrase box is shown. It sends no names
+and no passphrase. The counter's name is in `site/app.js`, so anyone who reads the code can see or raise the totals.
+
+Add one of these to the end of the page's address:
+
+- `#visits` shows the totals and the last 10 days.
+- `#nocount` leaves this browser out, and `#count` puts it back.
 
 ## Changing the assets
 

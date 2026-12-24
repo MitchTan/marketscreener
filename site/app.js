@@ -485,23 +485,52 @@ async function loadHistory(file) {
 }
 let unlockedWith;
 
-/* Counts visits by loading a one-pixel image, so no outside script runs beside the saved passphrase.
-   Opening the page with #nocount at the end leaves that browser out, and #count puts it back. */
-function countVisit(name) {
-  const code = document.querySelector('meta[name="visit-counter"]')?.content;
-  if (!/^[a-z0-9-]+$/i.test(code ?? "") || localStorage.getItem("nocount")) return;
-  const query = new URLSearchParams({ p: name, t: name, e: "true", rnd: Math.random().toString(36).slice(2) });
-  const pixel = new Image();
-  pixel.referrerPolicy = "no-referrer";
-  pixel.src = `https://${code}.goatcounter.com/count?${query}`;
+/* Visits are plain totals on Abacus, a free counting service that needs no account. Only the
+   counter's name is sent. #visits shows the totals, #nocount leaves this browser out, #count puts it back. */
+const COUNTER = "https://abacus.jasoncameron.dev", COUNTER_SPACE = "screener-q7x2m9kd4w";
+const DAYS_SHOWN = 10; // two requests each, and the service allows 30 in 10 seconds
+const singaporeDay = (daysAgo = 0) => new Date(Date.now() + 8 * 36e5 - daysAgo * 864e5).toISOString().slice(0, 10);
+const counterCall = (action, name) => fetch(`${COUNTER}/${action}/${COUNTER_SPACE}/${name}`, { referrerPolicy: "no-referrer", credentials: "omit", cache: "no-store" });
+function countVisit(opened) {
+  if (location.protocol !== "https:" || localStorage.getItem("nocount")) return;
+  const today = singaporeDay(), names = opened ? ["opened", `opened-${today}`] : ["locked"];
+  if (opened && localStorage.getItem("counted") !== today) {
+    localStorage.setItem("counted", today);
+    names.push(`devices-${today}`);
+  }
+  for (const name of names) counterCall("hit", name).catch(() => {});
 }
-function countingChoice() {
-  if (location.hash === "#nocount") localStorage.setItem("nocount", "1");
-  else if (location.hash === "#count") localStorage.removeItem("nocount");
-  else return;
-  $("counting").textContent = `Visits from this browser are ${location.hash === "#nocount" ? "not " : ""}counted.`;
-  $("counting").hidden = false;
+async function readCount(name) {
+  const response = await counterCall("get", name);
+  if (response.status === 404) return 0; // nothing counted yet
+  if (!response.ok) throw new Error(response.status);
+  return (await response.json()).value;
+}
+async function openVisits() {
+  const sheet = $("sheet"), slot = el("div", {}, el("p", { class: "muted" }, "Loading\u2026"));
+  sheet.replaceChildren(el("div", { class: "sheet-body" },
+    el("div", { class: "sheet-head" }, el("h2", { id: "sheet-title" }, "Visits"), el("button", { class: "close", onclick: () => sheet.close() }, "Close")), slot));
+  if (!sheet.open) sheet.showModal();
+  const days = Array.from({ length: DAYS_SHOWN }, (_, i) => singaporeDay(i));
+  try {
+    const [opened, locked, ...daily] = await Promise.all([readCount("opened"), readCount("locked"),
+      ...days.map((date) => Promise.all([readCount(`opened-${date}`), readCount(`devices-${date}`)]))]);
+    slot.replaceChildren(
+      el("p", {}, `Opened ${opened} times in total. The passphrase box was shown ${locked} times.`),
+      statsTable(["Day (SGT)", "Opened", "Devices"], days.map((date, i) => [day(date, { weekday: "short" }), String(daily[i][0]), String(daily[i][1])])));
+  } catch {
+    slot.replaceChildren(el("p", { class: "muted" }, "The visit counts could not be loaded. Try again in a minute."));
+  }
+}
+function readAddress() {
+  const choice = location.hash;
+  if (!["#visits", "#nocount", "#count"].includes(choice)) return;
   history.replaceState(null, "", location.pathname + location.search);
+  if (choice === "#visits") return openVisits();
+  if (choice === "#nocount") localStorage.setItem("nocount", "1");
+  else localStorage.removeItem("nocount");
+  $("counting").textContent = `Visits from this browser are ${choice === "#nocount" ? "not " : ""}counted.`;
+  $("counting").hidden = false;
 }
 function askPassphrase(blob, message) {
   const input = el("input", { type: "password", id: "passphrase", autocomplete: "current-password", required: true });
@@ -517,7 +546,7 @@ function askPassphrase(blob, message) {
       localStorage.setItem("passphrase", passphrase);
       $("unlock").hidden = true;
       render(data);
-      countVisit("unlocked");
+      countVisit(true);
     } catch {
       status.textContent = "That passphrase did not work. Try again.";
       button.disabled = false;
@@ -540,13 +569,13 @@ async function start() {
     return;
   }
   const saved = localStorage.getItem("passphrase");
-  if (!saved) { countVisit("locked"); return askPassphrase(blob, "You only need to enter this once on this device."); }
+  if (!saved) { countVisit(false); return askPassphrase(blob, "You only need to enter this once on this device."); }
   let data;
   try { data = await decrypt(blob, saved); }
-  catch { countVisit("locked"); return askPassphrase(blob, "The passphrase has changed. Enter the new one."); }
+  catch { countVisit(false); return askPassphrase(blob, "The passphrase has changed. Enter the new one."); }
   unlockedWith = saved;
   render(data);
-  countVisit("unlocked");
+  countVisit(true);
 }
 function render(data) {
   document.querySelector(".tabs").hidden = false;
@@ -572,6 +601,6 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && screen && !window.SCREENER_DATA && !$("sheet").open && Date.now() - loadedAt > 36e5) { loadedAt = Date.now(); start(); }
 });
 let loadedAt = Date.now();
-countingChoice();
-addEventListener("hashchange", countingChoice);
+readAddress();
+addEventListener("hashchange", readAddress);
 start();
