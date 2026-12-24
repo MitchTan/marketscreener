@@ -2,8 +2,8 @@
 
 const HORIZONS = [["1d", "1D", "1 day"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"]];
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["markets", "briefing", "insights", "news"];
-const WITH_CHIPS = ["markets", "insights", "news"];
+const VIEWS = ["markets", "briefing", "insights", "news", "releases"];
+const WITH_CHIPS = ["markets", "insights", "news", "releases"];
 const BIG_MOVE = 1.5; // standard deviations
 const MEASURES = [["daily", "1-month correlation of daily moves", "1M daily"], ["weekly", "2-month correlation of weekly moves", "2M weekly"]];
 const RANGES = {
@@ -13,8 +13,9 @@ const RANGES = {
 const PRICE_RANGES = ["1M", "3M", "6M", "1Y", "5Y", "Full"];
 const INSIGHT_RANGES = ["1Y", "3Y", "5Y", "10Y"];
 const WEEKLY = 5; // the small Insights charts hold one point for every 5 days
-const state = { view: "markets", range: "Full", insightRange: "3Y", group: "all", sort: null, descending: true, bigOnly: false };
-let screen, news, summary, bySymbol;
+const state = { view: "markets", range: "Full", insightRange: "3Y", group: "all", sort: null, descending: true, bigOnly: false,
+  release: { side: "ahead", country: "all", topic: "all", keyOnly: true, all: false, range: "5Y" } };
+let screen, news, summary, releases, bySymbol;
 
 /* Build an element. Text always goes in as text, never as HTML. */
 function el(tag, props = {}, ...children) {
@@ -251,6 +252,17 @@ function renderNews() {
   }));
 }
 
+/* A month, a quarter or a week, for series that are not daily. */
+function periodName(iso, every) {
+  if (every === "quarter") return `Q${Math.ceil(Number(iso.slice(5, 7)) / 3)} ${iso.slice(0, 4)}`;
+  return day(iso, every === "week" ? { year: "numeric" } : { day: undefined, year: "numeric" });
+}
+function periodTicks(dates, every) {
+  const years = dates.map((_, i) => i).filter((i) => i && dates[i].slice(0, 4) !== dates[i - 1].slice(0, 4));
+  const marks = years.length > 1 ? years : dates.map((_, i) => i), step = Math.ceil(marks.length / 5);
+  return marks.filter((_, k) => (marks.length - 1 - k) % step === 0)
+    .map((i) => [i, years.length > 1 ? dates[i].slice(0, 4) : every === "week" ? day(dates[i]) : day(dates[i], { day: undefined, year: "2-digit" })]);
+}
 /* About five date labels: days, months or years, depending on the length. */
 function dateTicks(dates) {
   const n = dates.length;
@@ -266,7 +278,7 @@ function dateTicks(dates) {
     .map((i) => [i, n > 700 ? dates[i].slice(0, 4) : day(dates[i], options)]);
 }
 /* options: name, tone, format, text (shown until you touch the chart), and for correlations mean. */
-function bigChart(values, dates, { name, tone, format, text, mean, zero, from, look = "" }) {
+function bigChart(values, dates, { name, tone, format, text, mean, zero, from, every, look = "" }) {
   const width = Math.min(document.documentElement.clientWidth, 720) - 24, height = 170;
   const signedChart = zero || mean !== undefined, meanLine = mean !== undefined;
   const { low, high, span } = range(signedChart ? [...values, 0, mean ?? 0] : values);
@@ -293,7 +305,7 @@ function bigChart(values, dates, { name, tone, format, text, mean, zero, from, l
   if (from !== undefined) { node.append(across(from, "from")); label(from, "start"); }
   if (signedChart) label(0, "0");
   if (meanLine) label(mean, "mean");
-  for (const [i, words] of dateTicks(dates)) {
+  for (const [i, words] of every ? periodTicks(dates, every) : dateTicks(dates)) {
     if (x(i) > 20 && x(i) < width - right - 12) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, words));
   }
   node.append(svg("path", { class: `line ${tone} ${signedChart && values.length > 600 ? "dense" : ""}`, d: linePath(values, x, y) }));
@@ -309,7 +321,7 @@ function bigChart(values, dates, { name, tone, format, text, mean, zero, from, l
     for (const key of ["x1", "x2"]) cross.setAttribute(key, x(i));
     dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(values[i]));
     cross.setAttribute("visibility", "visible"); dot.setAttribute("visibility", "visible");
-    readout.textContent = `${day(dates[i], { year: "numeric" })}: ${format(values[i])}`;
+    readout.textContent = `${every ? periodName(dates[i], every) : day(dates[i], { year: "numeric" })}: ${format(values[i])}`;
   };
   node.addEventListener("pointerdown", track);
   node.addEventListener("pointermove", track);
@@ -320,7 +332,7 @@ function bigChart(values, dates, { name, tone, format, text, mean, zero, from, l
 
 /* Range buttons over one or more charts. Starts with the data already on the
    page and swaps in the full history, a separate small file, once it arrives. */
-function rangedCharts(file, starting, draw, { ids = PRICE_RANGES, selected = state.range, step = 1, onpick = (id) => { state.range = id; } } = {}) {
+function rangedCharts(file, starting, draw, { ids = PRICE_RANGES, selected = state.range, step = 1, fullStep = 1, onpick = (id) => { state.range = id; } } = {}) {
   const slot = el("div"), buttons = el("div", { class: "ranges", role: "group", "aria-label": "Chart period" });
   const note = el("p", { class: "muted small", role: "status" }, "Loading the full history\u2026");
   let data = starting, spacing = step;
@@ -332,7 +344,7 @@ function rangedCharts(file, starting, draw, { ids = PRICE_RANGES, selected = sta
     slot.replaceChildren(...[draw(data, cut, RANGES[selected][1])].flat(Infinity));
   };
   render();
-  loadHistory(file).then((full) => { data = full; spacing = 1; note.remove(); render(); })
+  loadHistory(file).then((full) => { data = full; spacing = fullStep; note.remove(); render(); })
     .catch(() => { note.textContent = "The full history could not be loaded, so this chart stops earlier."; });
   return [buttons, slot, note];
 }
@@ -464,6 +476,110 @@ function openSpread(kind, item) {
     statsTable(["", spec.columns[0], "2Y mean", "1 SD is", "In SD"], [["Latest", show(item.latest), show(item.mean), item.sd === null ? "n/a" : item.sd.toFixed(2) + "%", sd(item.z)]]));
 }
 
+/* Economic releases. All times are Singapore time. */
+const COUNTRIES = { US: "US", EU: "Euro area", UK: "UK", JP: "Japan", CN: "China", SG: "Singapore", AU: "Australia", CA: "Canada", NZ: "New Zealand", CH: "Switzerland" };
+const DAYS_LISTED = 10;
+const POINTS_APART = { week: 5, month: 21, quarter: 63 }; // in trading days, which the chart periods are counted in
+const inSingapore = (iso, options) => new Date(iso).toLocaleString("en-SG", { timeZone: "Asia/Singapore", ...options });
+const releaseDay = (iso) => inSingapore(iso, { weekday: "short", day: "numeric", month: "short" });
+const releaseTime = (event) => (event.usual ? "usual date" : inSingapore(event.at, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, ""));
+const minus = (text) => text.replace("-", "\u2212");
+const figure = (text) => (text ? minus(text) : "\u2014");
+const unitOf = (text) => (/[%KMBT]$/.exec(text) ?? [""])[0];
+/* A gap between two percentages is in percentage points. */
+function gapText(gap, actual) {
+  if (gap === null) return "\u2014";
+  const places = (/\.(\d+)/.exec(actual) ?? ["", ""])[1].length;
+  return signed(gap, places) + unitOf(actual).replace("%", "pp");
+}
+function gapCell(gap, actual) {
+  const text = gapText(gap, actual), tone = text.startsWith("+") ? "up heat" : text.startsWith("\u2212") ? "down heat" : "";
+  return el("td", { class: "move" }, el("div", { class: tone, style: "--heat:0.14" }, text));
+}
+const earlierForecast = (event) => event.log.map(([, value]) => value).findLast((value) => value !== event.forecast);
+
+function renderReleases() {
+  const pick = state.release;
+  if (!releases) return $("releases").replaceChildren(el("p", { class: "notice" }, "Economic releases will appear after the next update."));
+  const now = Date.now(), ahead = pick.side === "ahead";
+  const inTime = releases.events.filter((event) => {
+    const days = (new Date(event.at) - now) / 864e5 * (ahead ? 1 : -1);
+    return days > 0 && (pick.all || days <= DAYS_LISTED);
+  });
+  const shown = inTime.filter((event) => (pick.country === "all" || event.country === pick.country)
+    && (pick.topic === "all" || event.topic === pick.topic) && (!pick.keyOnly || event.key));
+  if (!ahead) shown.reverse();
+  const button = (words, on, change) => el("button", { "aria-pressed": String(on), onclick: () => { Object.assign(pick, change); renderReleases(); } }, words);
+  const topics = [...new Set(releases.events.map((event) => event.topic))].sort();
+  const select = el("select", { "aria-label": "Topic", onchange: (event) => { pick.topic = event.target.value; renderReleases(); } },
+    ["all", ...topics].map((name) => el("option", { value: name, selected: name === pick.topic }, name === "all" ? "All topics" : name)));
+  const heads = ahead ? ["Forecast", "Previous"] : ["Actual", "Forecast", "Surprise"];
+  const rows = [];
+  shown.forEach((event, i) => {
+    const heading = releaseDay(event.at);
+    if (!i || heading !== releaseDay(shown[i - 1].at)) rows.push(el("tr", { class: "day" }, el("th", { colspan: heads.length + 1, scope: "colgroup" }, heading)));
+    const before = earlierForecast(event);
+    const forecast = el("td", { class: "move" }, figure(event.forecast), ahead && before && el("small", {}, `was ${minus(before)}`));
+    rows.push(el("tr", { onclick: () => openRelease(event) },
+      el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, event.name, el("small", {}, `${COUNTRIES[event.country]} \u00b7 ${releaseTime(event)}`))),
+      ahead ? [forecast, el("td", { class: "move" }, figure(event.previous))]
+        : [el("td", { class: "move actual" }, figure(event.actual)), forecast, gapCell(event.surprise, event.actual)]));
+  });
+  $("releases").replaceChildren(
+    el("div", { class: "switch", role: "group", "aria-label": "Which releases" },
+      button("Upcoming", ahead, { side: "ahead", all: false }), button("Past", !ahead, { side: "past", all: false }),
+      button("Key only", pick.keyOnly, { keyOnly: !pick.keyOnly }), select),
+    el("p", { class: "muted small", style: "padding-top:10px" }, ahead
+      ? "Singapore time. Forecasts appear in the week of the release. Tap a row for its past figures and how the forecast has changed."
+      : "Singapore time. Surprise is actual less forecast: green is above and red is below, which is not the same as good or bad. A dash means no free official figure yet."),
+    shown.length ? el("table", { class: "screen releases" },
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Release"), heads.map((name) => el("th", { scope: "col", class: "c-figure" }, name)))),
+      el("tbody", {}, rows)) : el("p", { class: "group muted" }, `Nothing ${ahead ? "coming up" : "came out"} in this period for these filters.`),
+    !pick.all && el("button", { class: "more", onclick: () => { pick.all = true; renderReleases(); } }, ahead ? "Show further ahead" : "Show further back") || "");
+}
+
+function openRelease(event) {
+  const sheet = $("sheet"), chart = releases.charts[event.base], reports = releases.reports[event.base] ?? [];
+  const isOut = new Date(event.at) <= Date.now();
+  const forecasts = () => {
+    const usable = event.log.map(([date, text]) => [date, parseFloat(text.replace(/[<>,]/g, ""))]).filter(([, value]) => !Number.isNaN(value));
+    const title = el("h3", {}, "Forecast by day");
+    if (usable.length < 2) {
+      return [title, el("p", { class: "muted" }, event.log.length && isOut ? `${minus(event.log[0][1])}. Only one day\u2019s forecast was noted for this one.`
+        : event.log.length ? `${minus(event.log[0][1])} on ${day(event.log[0][0])}. It is noted every day until the release, so changes show here from the second day.`
+        : isOut ? "No forecast was published." : "No forecast yet. They appear in the week of the release and are noted every day.")];
+    }
+    const unit = unitOf(event.forecast), places = (/\.(\d+)/.exec(event.forecast) ?? ["", ""])[1].length, changed = earlierForecast(event);
+    return [title, bigChart(usable.map(([, value]) => value), usable.map(([date]) => date), {
+      name: `${event.name}, forecast by day`, tone: "", format: (value) => minus(value.toFixed(places)) + unit,
+      text: changed ? `Now ${minus(event.forecast)}, was ${minus(changed)}` : `${minus(event.forecast)}, no change since ${day(usable[0][0])}`,
+    })];
+  };
+  const history = () => {
+    const title = el("h3", {}, "Past figures");
+    if (!chart) return [title, el("p", { class: "muted" }, "There is no free official history for this one yet. The chart builds up as new figures come in.")];
+    const format = (value) => minus(value.toFixed(chart.decimals)) + chart.unit, step = POINTS_APART[chart.every];
+    return [title, rangedCharts(chart.file, { dates: chart.dates, values: chart.values }, (data, cut) => {
+      const { dates, values } = cut(data);
+      return bigChart(values, dates, { name: event.name, tone: "", format, every: chart.every, zero: chart.zero || undefined,
+        text: `Latest ${format(values.at(-1))} for ${periodName(dates.at(-1), chart.every)}` });
+    }, { ids: ["1Y", "3Y", "5Y", "10Y", "Full"], selected: state.release.range, step, fullStep: step, onpick: (id) => { state.release.range = id; } }),
+    chart.source && el("p", { class: "muted small" }, `Source: ${chart.source}. Includes later revisions, so it can differ from the first figure.`)];
+  };
+  sheet.replaceChildren(el("div", { class: "sheet-body" },
+    el("div", { class: "sheet-head" },
+      el("div", {}, el("h2", { id: "sheet-title" }, event.name), el("p", { class: "muted small" }, `${COUNTRIES[event.country]} \u00b7 ${releaseDay(event.at)}, ${releaseTime(event)}`)),
+      el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
+    statsTable(isOut ? ["", "Actual", "Forecast", "Surprise", "Previous"] : ["", "Forecast", "Previous"],
+      [isOut ? ["Figure", figure(event.actual), figure(event.forecast), gapText(event.surprise, event.actual), figure(event.previous)] : ["Figure", figure(event.forecast), figure(event.previous)]]),
+    event.by === "next report" && el("p", { class: "muted small" }, "The actual figure is the \u201cprevious\u201d value given in the next report, so it may include a revision."),
+    isOut ? [history(), forecasts()] : [forecasts(), history()],
+    reports.length > 1 && [el("h3", {}, "Forecast against actual"), statsTable(["Date", "Actual", "Forecast", "Surprise"],
+      reports.map(([at, actual, forecast, gap]) => [inSingapore(at, { day: "numeric", month: "short", year: "2-digit" }), figure(actual), figure(forecast), gapText(gap, actual)]))]));
+  sheet.showModal();
+  sheet.scrollTop = 0;
+}
+
 function show(view) {
   state.view = view;
   for (const name of VIEWS) {
@@ -476,6 +592,13 @@ function show(view) {
 }
 function renderChips() {
   const chip = (words, on, pick) => el("button", { "aria-pressed": String(on), onclick: pick }, words);
+  if (state.view === "releases") {
+    const pick = state.release, listed = new Set((releases?.events ?? []).map((event) => event.country));
+    $("chips").setAttribute("aria-label", "Country");
+    $("chips").replaceChildren(...[["all", "All"], ...Object.entries(COUNTRIES).filter(([id]) => listed.has(id))].map(([id, name]) => chip(name, pick.country === id,
+      () => { pick.country = id; renderChips(); renderReleases(); scrollTo(0, 0); })));
+    return;
+  }
   if (state.view === "insights") {
     $("chips").setAttribute("aria-label", "Chart period");
     $("chips").replaceChildren(...INSIGHT_RANGES.map((id) => chip(id, state.insightRange === id, () => { state.insightRange = id; renderChips(); renderInsights(); })));
@@ -606,6 +729,7 @@ function render(data) {
   screen = data.screener;
   news = data.news ?? { assets: {} };
   summary = data.summary ?? null;
+  releases = data.releases ?? null;
   bySymbol = Object.fromEntries(screen.groups.flatMap((group) => group.assets).map((asset) => [asset.symbol, asset]));
   $("asof").textContent = `Close of ${day(screen.as_of, { weekday: "short" })}`;
   if (Date.now() - new Date(screen.as_of) > 5 * 864e5) {
@@ -613,7 +737,7 @@ function render(data) {
     $("notice").hidden = false;
   }
   if (data.banner) { $("notice").textContent = data.banner; $("notice").hidden = false; }
-  renderChips(); renderMarkets(); renderBriefing(); renderInsights(); renderNews();
+  renderChips(); renderMarkets(); renderBriefing(); renderInsights(); renderNews(); renderReleases();
 }
 
 for (const name of VIEWS) $("tab-" + name).addEventListener("click", () => show(name));

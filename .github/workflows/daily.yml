@@ -2,10 +2,11 @@ name: Daily update
 
 on:
   schedule:
-    # 08:37 Singapore time, Tuesday to Saturday, after the US close and the end
-    # of the London FX day. The second run catches a missed or failed first one.
-    - cron: "37 0 * * 2-6"
-    - cron: "37 3 * * 2-6"
+    # 08:37 Singapore time every day, after the US close and the end of the
+    # London FX day. Prices only change on some days, but forecasts for economic
+    # releases are noted daily. The second run catches a missed or failed first one.
+    - cron: "37 0 * * *"
+    - cron: "37 3 * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -88,6 +89,7 @@ jobs:
           TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       - run: python -m pipeline.screen
       - run: python -m pipeline.news
+      - run: python -m pipeline.releases
       - run: python -m pipeline.summary
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

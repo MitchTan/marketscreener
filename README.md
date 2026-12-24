@@ -50,7 +50,7 @@ branch, replaced each day. If more than a fifth of price downloads fail, the job
    - `ANTHROPIC_API_KEY`, optional. Without it the briefing is a plain list of the most unusual moves. A repository
      variable named `SUMMARY_MODEL` changes the model.
 3. In **Actions > Daily update**, choose **Run workflow**. The first run takes about 12 minutes because of the free
-   plan's limit of 8 prices a minute. After that it runs at about 08:37 Singapore time, Tuesday to Saturday, with a
+   plan's limit of 8 prices a minute. After that it runs at about 08:37 Singapore time every day, with a
    second run at 11:37 in case the first fails.
 
 ## Using the price history
@@ -71,6 +71,23 @@ The files appear in `data/prices`, which git ignores. Keep it that way, because 
 3. In **Actions > Daily update**, choose **Run workflow**. It opens the history with the old passphrase and locks
    everything with the new one. Nothing is downloaded again.
 4. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
+
+## Economic releases
+
+`pipeline/releases.py` keeps dates, forecasts, actual figures and their history in `data/releases.json`, inside the
+encrypted store.
+
+- **Dates and forecasts** come from Forex Factory's public feed, which covers the current week and gives no actual
+  figures. Later dates come from the official calendars of the BEA, the Census Bureau and the ONS, and from the lists in
+  `config/releases.json`. **The BLS and central bank lists there run to December 2027 and need a yearly update.**
+  Singapore has no calendar a program can read, so its dates are the usual ones and are marked that way.
+- **Forecast changes.** Every run notes each forecast until the release, one value a day.
+- **Actual figures** come from the office that publishes them. Where there is no free official source, such as the ISM
+  surveys, the figure is filled in from the "previous" value of the next report.
+- **BLS figures** (CPI, jobs, PPI) can arrive a day late. Requests without a key are limited per address, so a run may
+  miss them and the next one tries again.
+
+To follow another release, add it to `config/releases.json` with its name in the feed and its official source.
 
 ## Day and night colours
 

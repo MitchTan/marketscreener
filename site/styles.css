@@ -32,7 +32,7 @@ a { color: inherit; }
 #theme svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 h1 { font-size: 18px; line-height: 1.25; font-weight: 700; }
 #asof { color: var(--muted); font-size: 13px; }
-.tabs { display: flex; gap: 22px; margin-top: 4px; }
+.tabs { display: flex; gap: clamp(12px, 4.6vw, 22px); margin-top: 4px; }
 .tabs button { min-height: 44px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
 .tabs [aria-selected="true"] { color: var(--ink); border-color: var(--ink); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; scrollbar-width: none; }
@@ -124,6 +124,18 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; font-varian
 .up { background: rgb(var(--up) / var(--heat, 0)); color: var(--up-text); }
 .down { background: rgb(var(--down) / var(--heat, 0)); color: var(--down-text); }
 
+.switch { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px; }
+.switch button, .switch select, .more { min-height: 40px; padding: 0 14px; border: 1px solid var(--muted); border-radius: 20px; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; }
+.switch [aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.switch option { background: var(--bg); color: var(--ink); }
+.more { margin-top: 16px; }
+.releases td, .releases tbody th { height: 52px; }
+.releases .c-figure { width: 64px; }
+.releases .day th { height: auto; padding: 18px 0 6px; border: 0; font-size: 14px; font-weight: 700; text-align: left; }
+.releases .day:first-child th { padding-top: 10px; }
+.releases .day { cursor: default; }
+.releases td.move { font-size: 14px; }
+.releases .actual { font-weight: 700; }
 .block { padding: 18px 0; border-bottom: 1px solid var(--line); }
 .block:last-child { border: 0; }
 .block p + p, .block h2 + p, .block h3 + p { margin-top: 4px; }
