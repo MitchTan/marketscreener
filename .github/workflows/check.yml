@@ -1,0 +1,51 @@
+name: Check prices
+on:
+  push:
+    branches: [check-prices]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -q -r requirements.txt
+      - name: Claude key
+        if: always()
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python -c "import anthropic; print('CLAUDE', anthropic.Anthropic().models.retrieve('claude-opus-5-6').id)"
+      - name: Prices
+        if: always()
+        env:
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+        run: python -u -m pipeline.prices
+      - name: Coverage, without printing prices
+        if: always()
+        run: |
+          python - <<'PY'
+          from collections import Counter
+          from pipeline.common import *
+          from pipeline.prices import read_series
+          from pipeline.screen import build
+          c = load_config()
+          syms = sorted({l["symbol"] for _, a in assets(c) for l in legs(a)})
+          s = {x: read_series(x) for x in syms}
+          print("LAST", Counter(str(max(v)) for v in s.values() if v))
+          print("FIRST", Counter(str(min(v)) for v in s.values() if v))
+          cal = [d for d in s["SPY"]][-504:]
+          for x, v in s.items():
+              miss = [str(d) for d in cal if d not in v]
+              if miss: print("GAPS", x, len(miss), miss[-3:])
+              days = sorted(v)
+              jumps = [str(b) for a, b in zip(days, days[1:]) if abs(v[b] / v[a] - 1) > (0.04 if "/" in x else 0.15)]
+              if jumps: print("JUMPS", x, jumps[-5:])
+          out = build(c, s)
+          rows = [a for g in out["groups"] for a in g["assets"]]
+          print("ASOF", out["as_of"], "ROWS", len(rows), "NOSD", [a["symbol"] for a in rows if a["moves"]["1m"]["sd"] is None], "STALE", [a["symbol"] for a in rows if "stale_from" in a])
+          print("BIG", [(a["symbol"], a["moves"]["1d"]["sd"]) for a in rows if abs(a["moves"]["1d"]["sd"] or 0) > 3])
+          PY
