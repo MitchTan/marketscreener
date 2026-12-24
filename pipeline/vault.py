@@ -6,8 +6,9 @@ key derived by PBKDF2. site/app.js does the same decryption in the browser.
 
   python -m pipeline.vault open STORE   unpack the stored history, if there is one
   python -m pipeline.vault save STORE   pack the history
-  python -m pipeline.vault publish      write site/data/bundle.enc for the page
+  python -m pipeline.vault publish      write the encrypted files that the page loads
 """
+import functools
 import gzip
 import json
 import os
@@ -19,18 +20,20 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from .common import ROOT, SITE_DATA, read_json
+from .common import ROOT, SITE_DATA, SITE_HISTORY, read_json
 
 ITERATIONS = 600_000
 MIN_LENGTH = 12
 
 
+@functools.lru_cache
 def _key(passphrase: str, salt: bytes) -> AESGCM:
     return AESGCM(PBKDF2HMAC(SHA256(), 32, salt, ITERATIONS).derive(passphrase.encode()))
 
 
-def encrypt(data: bytes, passphrase: str) -> bytes:
-    salt, nonce = os.urandom(16), os.urandom(12)
+def encrypt(data: bytes, passphrase: str, salt: bytes | None = None) -> bytes:
+    """Files that share a salt share a key, so the browser derives it only once."""
+    salt, nonce = salt or os.urandom(16), os.urandom(12)
     return salt + nonce + _key(passphrase, salt).encrypt(nonce, gzip.compress(data), None)
 
 
@@ -51,10 +54,14 @@ def main() -> None:
         sys.exit(f"PAGE_PASSPHRASE needs at least {MIN_LENGTH} characters.")
     command = sys.argv[1]
     if command == "publish":
+        salt = os.urandom(16)
         bundle = {name: read_json(SITE_DATA / f"{name}.json") for name in ("screener", "news", "summary")}
-        (SITE_DATA / "bundle.enc").write_bytes(encrypt(json.dumps(bundle).encode(), passphrase))
+        (SITE_DATA / "bundle.enc").write_bytes(encrypt(json.dumps(bundle).encode(), passphrase, salt))
         for name in bundle:
             (SITE_DATA / f"{name}.json").unlink(missing_ok=True)
+        for path in SITE_HISTORY.glob("*.json"):
+            path.with_suffix(".enc").write_bytes(encrypt(path.read_bytes(), passphrase, salt))
+            path.unlink()
         return
     store = Path(sys.argv[2])
     if command == "save":

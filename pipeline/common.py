@@ -9,6 +9,7 @@ PRICES = ROOT / "data" / "prices"
 HISTORY = ROOT / "data" / "history.json"
 SUMMARIES = ROOT / "data" / "summaries"
 SITE_DATA = ROOT / "site" / "data"
+SITE_HISTORY = SITE_DATA / "history"
 
 USER_AGENT = "market-screener/1.0"
 

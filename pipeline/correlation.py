@@ -43,15 +43,15 @@ def average_correlation(windows: list[list[float | None]]) -> float | None:
 
 
 def rolling(members: list[list[float | None]], step: int, window: int) -> list[float | None]:
-    """The figure on each of the last SHOWN days."""
-    moves = [changes(closes[-(SHOWN + window + step):], step) for closes in members]
+    """The figure on every day that has a full window behind it, ending today."""
+    moves = [changes(closes, step) for closes in members]
     size = min(map(len, moves))
-    ends = range(max(window, size - SHOWN + 1), size + 1)
-    return [average_correlation([m[end - window:end] for m in moves]) for end in ends]
+    return [average_correlation([m[end - window:end] for m in moves]) for end in range(window, size + 1)]
 
 
 def measure(members: list[list[float | None]], step: int, window: int) -> dict:
-    values = rolling(members, step, window)
+    history = rolling(members, step, window)
+    values = history[-SHOWN:]
     known = [value for value in values if value is not None]
     mean = statistics.fmean(known) if known else None
     sd = statistics.stdev(known) if len(known) > 1 else None
@@ -62,23 +62,24 @@ def measure(members: list[list[float | None]], step: int, window: int) -> dict:
         "sd": None if sd is None else round(sd, 3),
         "z": None if latest is None or not sd else round((latest - mean) / sd, 2),
         "chart": [None if value is None else round(value, 3) for value in values],
+        "history": [None if value is None else round(value, 3) for value in history],
     }
 
 
 def correlations(config: dict, aligned: dict[str, list[float | None]], calendar: list[date]) -> dict:
     items = [
-        {"id": g["id"], "name": g["name"], "members": [a["symbol"] for a in g["assets"]],
+        {"id": g["id"], "name": g["name"], "label": g["short"], "members": [a["symbol"] for a in g["assets"]],
          "note": f"Average over every pair of the {len(g['assets'])} assets"}
         for g in config["groups"] if len(g["assets"]) > 1
     ]
     items += [
-        {"id": p["id"], "name": p["name"], "members": p["symbols"], "note": p["note"]}
+        {"id": p["id"], "name": p["name"], "label": p.get("label", p["name"]), "members": p["symbols"], "note": p["note"]}
         for p in config.get("correlation_pairs", [])
     ]
     return {
         "dates": [day.isoformat() for day in calendar[-SHOWN:]],
         "items": [
-            {k: item[k] for k in ("id", "name", "note")}
+            {k: item[k] for k in ("id", "name", "label", "note")}
             | {name: measure([aligned[s] for s in item["members"]], **spec) for name, spec in MEASURES.items()}
             for item in items
         ],

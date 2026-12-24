@@ -192,6 +192,7 @@ def test_rolling_correlation_ends_on_the_latest_window():
         x, y = ([v[i] / v[i - step] - 1 for i in range(len(v) - window, len(v))] for v in (a, b))
         assert out["latest"] == pytest.approx(statistics.correlation(x, y), abs=1e-3)
         assert len(out["chart"]) == correlation.SHOWN
+        assert out["history"][-correlation.SHOWN:] == out["chart"]
         assert out["z"] == pytest.approx((out["latest"] - out["mean"]) / out["sd"], abs=0.05)
 
 
@@ -214,3 +215,21 @@ def test_full_history_is_downloaded_only_once(tmp_path, monkeypatch):
     prices.update(client, ["A"])
     assert [call[1] for call in client.calls] == [None, prices.RECENT_DAYS]
     assert min(prices.read_series("A")) == days[0]
+
+
+def test_distance_from_high_is_in_percent_and_daily_sds():
+    days = weekdays(4)
+    assert screen.from_high([None, 100, 80, 90], days, 2.0) == {"pct": -10.0, "sd": -5.0, "date": days[1].isoformat()}
+    assert screen.from_high([None, 100, 80, 110], days, 2.0)["pct"] == 0
+
+
+def test_long_series_go_to_their_own_files():
+    days = weekdays(700)
+    late = {d: v for d, v in walk(days, 2).items() if d >= days[100]}
+    built = screen.build(config(ETF, {"symbol": "X", "name": "X"}), {"SPY": walk(days, 1), "X": late})
+    files = screen.split_history(built)
+    assert set(files) == {"SPY", "X", "corr-g"}
+    assert files["X"]["dates"][0] == days[100].isoformat() and len(files["X"]["values"]) == 600
+    assert files["corr-g"]["daily"]["dates"][-1] == days[-1].isoformat()
+    assert len(files["corr-g"]["weekly"]["dates"]) == len(files["corr-g"]["weekly"]["values"])
+    assert "history" not in built["groups"][0]["assets"][0] and "calendar" not in built

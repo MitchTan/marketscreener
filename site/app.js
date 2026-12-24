@@ -6,7 +6,8 @@ const VIEWS = ["markets", "briefing", "insights", "news"];
 const WITH_CHIPS = ["markets", "news"];
 const BIG_MOVE = 1.5; // standard deviations
 const MEASURES = [["daily", "1-month correlation of daily moves", "1M daily"], ["weekly", "2-month correlation of weekly moves", "2M weekly"]];
-const state = { view: "markets", group: "all", sort: null, descending: true, bigOnly: false };
+const RANGES = [["1M", 21, "1 month"], ["3M", 63, "3 months"], ["6M", 126, "6 months"], ["1Y", 252, "1 year"], ["5Y", 1260, "5 years"], ["Full", Infinity, ""]];
+const state = { view: "markets", range: "Full", group: "all", sort: null, descending: true, bigOnly: false };
 let screen, news, summary, bySymbol;
 
 /* Build an element. Text always goes in as text, never as HTML. */
@@ -33,6 +34,12 @@ const signed = (value, digits) => {
 };
 const pct = (value, digits = 1) => (value === null ? "n/a" : signed(value, digits) + "%");
 const sd = (value) => (value === null ? "n/a" : signed(value, 1) + " SD");
+/* Table cells are narrow, so SD is written as σ and big numbers lose their decimals. */
+const sigma = (value) => (value === null ? "n/a" : signed(value, Math.abs(value) >= 9.95 ? 0 : 1) + "σ");
+const short = (value, digits) => {
+  const size = value === null ? 0 : Math.abs(value);
+  return pct(value, size >= 9.95 ? 0 : size >= 0.995 ? 1 : digits).replace(/^(.)0\.(\d\d)/, "$1.$2");
+};
 const price = (value) => value.toLocaleString("en-SG", value >= 10
   ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
   : { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -51,7 +58,7 @@ function moveCell(move, digits) {
   const heat = size < 1 ? 0 : 0.1 + (size - 1) * 0.14;
   return el("td", { class: "move" }, el("div", {
     class: `${move.pct >= 0 ? "up" : "down"}${heat ? " heat" : ""}`, style: `--heat:${heat.toFixed(2)}`,
-  }, pct(move.pct, Math.abs(move.pct) >= 9.95 ? 0 : digits), el("small", {}, sd(move.sd))));
+  }, short(move.pct, digits), el("small", {}, sigma(move.sd))));
 }
 
 function linePath(values, x, y) {
@@ -72,13 +79,36 @@ function range(values) {
 function trend(values) {
   return values.at(-1) >= values.find((value) => value !== null) ? "rise" : "fall";
 }
-function sparkline(values, tone, markLast) {
+function sparkline(values, tone) {
   const { low, span } = range(values);
   const x = (i) => 1 + (i / (values.length - 1)) * 56, y = (v) => 25 - ((v - low) / span) * 22;
   const node = svg("svg", { class: `spark ${tone}`, viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
     svg("path", { d: linePath(values, x, y) }));
+  return node;
+}
+/* The two shapes between a line and zero: green where it is above, red where it is below. */
+function zeroFill(values, x, y) {
+  return [["over", Math.max], ["under", Math.min]].map(([name, clamp]) => {
+    let path = "", start = null;
+    const close = (i) => { if (start !== null) path += `L${x(i).toFixed(1)} ${y(0).toFixed(1)}Z`; start = null; };
+    values.forEach((value, i) => {
+      if (value === null) return close(i - 1);
+      if (start === null) { start = i; path += `M${x(i).toFixed(1)} ${y(0).toFixed(1)}`; }
+      path += `L${x(i).toFixed(1)} ${y(clamp(value, 0)).toFixed(1)}`;
+    });
+    close(values.length - 1);
+    return svg("path", { class: name, d: path });
+  });
+}
+function correlationSpark(values, mean) {
+  const { low, span } = range([...values, 0]);
+  const x = (i) => 1 + (i / (values.length - 1)) * 56, y = (v) => 25 - ((v - low) / span) * 22;
+  const node = svg("svg", { class: "spark corr", viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
+    ...zeroFill(values, x, y), svg("path", { class: "zero", d: `M0 ${y(0)}H60` }));
+  if (mean !== null) node.append(svg("path", { class: "mean", d: `M0 ${y(mean)}H60` }));
+  node.append(svg("path", { d: linePath(values, x, y) }));
   /* A zero-length line with round ends stays a round dot however the chart is stretched. */
-  if (markLast && values.at(-1) !== null) node.append(svg("path", { class: "end", d: `M${x(values.length - 1)} ${y(values.at(-1))}h0.01` }));
+  if (values.at(-1) !== null) node.append(svg("path", { class: "end", d: `M${x(values.length - 1)} ${y(values.at(-1))}h0.01` }));
   return node;
 }
 
@@ -97,18 +127,19 @@ function renderMarkets() {
   const shown = state.bigOnly ? groups.filter((group) => group.assets.some(isBigMover)) : groups;
   const lead = el("button", { class: "lead", onclick: () => show("briefing") },
     el("span", {}, summary?.by === "claude" ? "AI briefing" : "Today"), summary?.headline ?? "");
-  $("markets").replaceChildren(...(summary && state.group === "all" ? [lead] : []), filter, ...shown.map(marketGroup),
+  const legend = el("p", { class: "muted small", style: "padding-top:10px" }, "Small figures are in SD (σ). Peak is the drop from the highest close, with its SD based on daily moves.");
+  $("markets").replaceChildren(...(summary && state.group === "all" ? [lead] : []), filter, legend, ...shown.map(marketGroup),
     ...(shown.length ? [] : [el("p", { class: "group muted" }, "Nothing here moved that much.")]));
 }
 function marketGroup(group) {
   const rows = group.assets.filter((asset) => !state.bigOnly || isBigMover(asset));
   const digits = ["fx", "rates"].includes(group.id) ? 2 : 1; // their moves are small
   if (state.sort) {
-    const key = (asset) => (state.sort === "rsi" ? asset.rsi : asset.moves[state.sort].sd ?? asset.moves[state.sort].pct) ?? 0;
+    const key = (asset) => (state.sort === "rsi" ? asset.rsi : state.sort === "peak" ? asset.peak.pct : asset.moves[state.sort].sd ?? asset.moves[state.sort].pct) ?? 0;
     rows.sort((a, b) => (state.descending ? key(b) - key(a) : key(a) - key(b)));
   }
-  const heads = [...HORIZONS.map(([id, label, long]) => [id, label, `${long} move`]), ["rsi", "RSI", "14-day RSI"]].map(([id, label, long]) => el("th", {
-    scope: "col", class: id === "rsi" ? "c-rsi" : "c-move",
+  const heads = [...HORIZONS.map(([id, label, long]) => [id, label, `${long} move`]), ["peak", "Peak", "distance from peak"], ["rsi", "RSI", "14-day RSI"]].map(([id, label, long]) => el("th", {
+    scope: "col", class: `c-${{ rsi: "rsi", peak: "peak" }[id] ?? "move"}`,
     "aria-sort": state.sort === id && (state.descending ? "descending" : "ascending"),
   }, el("button", { "aria-label": `Sort by ${long}`, onclick: () => sortBy(id) },
     label + (state.sort === id ? (state.descending ? " ↓" : " ↑") : ""))));
@@ -117,15 +148,20 @@ function marketGroup(group) {
     el("table", { class: "screen" },
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Asset"), el("th", { scope: "col", class: "c-chart", style: "text-align:left" }, "1Y"), heads)),
       el("tbody", {}, rows.map((asset) => el("tr", { onclick: () => openSheet(asset.symbol) },
-        el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, asset.name,
+        el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, asset.label ?? asset.name,
           el("small", {}, asset.symbol + (asset.stale_from ? ` · ${day(asset.stale_from)}` : "")))),
         el("td", {}, sparkline(asset.chart, trend(asset.chart))),
-        HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)), rsiCell(asset.rsi))))));
+        HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)),
+        el("td", { class: "move" }, el("div", {}, short(asset.peak.pct, 1), el("small", {}, sigma(asset.peak.sd)))), rsiCell(asset.rsi))))));
 }
-const rsiZone = (value) => (value === null ? "" : Math.round(value) >= 70 ? "high" : Math.round(value) <= 30 ? "low" : "");
+const RSI_ZONES = [
+  [(v) => v > 90, "very-high", "v. high", "very high, above 90"], [(v) => v > 70, "high", "high", "high, above 70"],
+  [(v) => v < 10, "very-low", "v. low", "very low, below 10"], [(v) => v < 30, "low", "low", "low, below 30"],
+];
+const rsiZone = (value) => (value === null ? undefined : RSI_ZONES.find(([test]) => test(value)));
 function rsiCell(value) {
   const zone = rsiZone(value);
-  return el("td", { class: `rsi ${zone && "marked"}` }, value === null ? "n/a" : value.toFixed(0), zone && el("small", {}, zone));
+  return el("td", { class: "rsi" }, el("div", { class: zone?.[1] ?? "" }, value === null ? "n/a" : value.toFixed(0), zone && el("small", {}, zone[2])));
 }
 /* First tap: biggest rises first. Second: biggest falls. Third: original order. */
 function sortBy(id) {
@@ -183,39 +219,52 @@ function renderNews() {
   }));
 }
 
-/* options: name, tone, format, summary(values), and band {mean, sd} to draw behind the line. */
-function bigChart(values, dates, { name, tone, format, summary, band }) {
-  const width = Math.min(document.documentElement.clientWidth, 720) - 32, height = 170;
-  const { low, high, span } = range(band ? [...values, band.mean - band.sd, band.mean + band.sd] : values);
+/* About five date labels: days, months or years, depending on the length. */
+function dateTicks(dates) {
+  const n = dates.length;
+  let ticks;
+  if (n <= 70) ticks = dates.map((_, i) => i);
+  else {
+    const part = n > 700 ? 4 : 7;
+    ticks = dates.map((_, i) => i).filter((i) => i && dates[i].slice(0, part) !== dates[i - 1].slice(0, part));
+  }
+  const every = Math.ceil(ticks.length / 5);
+  const options = n <= 70 ? {} : n <= 300 ? { day: undefined } : { day: undefined, year: "2-digit" };
+  return ticks.filter((_, k) => k % every === Math.floor(every / 2))
+    .map((i) => [i, n > 700 ? dates[i].slice(0, 4) : day(dates[i], options)]);
+}
+/* options: name, tone, format, text (shown until you touch the chart), and for correlations mean. */
+function bigChart(values, dates, { name, tone, format, text, mean }) {
+  const width = Math.min(document.documentElement.clientWidth, 720) - 24, height = 170;
+  const signedChart = mean !== undefined;
+  const { low, high, span } = range(signedChart ? [...values, 0, mean] : values);
   const right = 56, top = 12, bottom = 24;
-  const x = (i) => 4 + (i / (values.length - 1)) * (width - right - 4);
+  const x = (i) => 4 + (i / Math.max(values.length - 1, 1)) * (width - right - 4);
   const y = (v) => top + (1 - (v - low) / span) * (height - top - bottom);
   const cross = svg("line", { class: "cross", y1: top, y2: height - bottom, visibility: "hidden" });
   const dot = svg("circle", { class: "dot", r: 5, visibility: "hidden" });
-  const readout = el("p", { class: "readout", "aria-live": "off" });
+  const readout = el("p", { class: "readout" });
   const reset = () => {
     cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden");
-    readout.textContent = summary(values);
+    readout.textContent = text;
   };
-  const node = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${name}. ${summary(values)}` });
-  if (band) {
-    const upper = y(band.mean + band.sd), lower = y(band.mean - band.sd);
-    node.append(svg("rect", { class: "band", x: 4, y: upper, width: width - right - 4, height: lower - upper }),
-      svg("line", { class: "mean", x1: 4, x2: width - right, y1: y(band.mean), y2: y(band.mean) }));
+  const node = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${name}. ${text}` });
+  const across = (value, className) => svg("line", { class: className, x1: 4, x2: width - right, y1: y(value), y2: y(value) });
+  if (signedChart) node.append(...zeroFill(values, x, y));
+  const labels = [];
+  const label = (value, words) => {
+    if (labels.some((at) => Math.abs(at - y(value)) < 14)) return;
+    labels.push(y(value));
+    node.append(svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, words));
+  };
+  for (const value of high === low ? [high] : [high, low]) { node.append(across(value, "grid")); label(value, format(value)); }
+  if (signedChart) { label(0, "0"); label(mean, "mean"); }
+  for (const [i, words] of dateTicks(dates)) {
+    if (x(i) > 20 && x(i) < width - right - 12) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, words));
   }
-  for (const value of high === low ? [high] : [high, low]) node.append(
-    svg("line", { class: "grid", x1: 4, x2: width - right, y1: y(value), y2: y(value) }),
-    svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, format(value)));
-  /* About six month labels, whatever the length. */
-  const every = Math.ceil(dates.length / 21 / 6);
-  let month = dates[0].slice(0, 7);
-  dates.forEach((date, i) => {
-    if (date.slice(0, 7) === month) return;
-    month = date.slice(0, 7);
-    if (Number(month.slice(5)) % every !== 1 % every) return;
-    if (x(i) > 14 && x(i) < width - right - 14) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, day(date, dates.length > 300 ? { day: undefined, year: "2-digit" } : { day: undefined })));
-  });
-  node.append(svg("path", { class: `line ${tone}`, d: linePath(values, x, y) }), cross, dot);
+  node.append(svg("path", { class: `line ${tone} ${signedChart && values.length > 700 ? "dense" : ""}`, d: linePath(values, x, y) }));
+  if (signedChart) node.append(across(0, "zero"), across(mean, "mean"));
+  node.append(cross, dot);
   if (values.at(-1) !== null) node.append(svg("circle", { class: `last-dot ${tone}`, r: 4, cx: x(values.length - 1), cy: y(values.at(-1)) }));
   const track = (event) => {
     const box = node.getBoundingClientRect();
@@ -234,6 +283,26 @@ function bigChart(values, dates, { name, tone, format, summary, band }) {
   return el("div", { class: "chart" }, readout, node);
 }
 
+/* Range buttons over one or more charts. Starts with the data already on the
+   page and swaps in the full history, a separate small file, once it arrives. */
+function rangedCharts(file, starting, draw) {
+  const slot = el("div"), buttons = el("div", { class: "ranges", role: "group", "aria-label": "Chart period" });
+  const note = el("p", { class: "muted small", role: "status" }, "Loading the full history\u2026");
+  let data = starting;
+  const render = () => {
+    const [label, length, words] = RANGES.find(([id]) => id === state.range);
+    buttons.replaceChildren(...RANGES.map(([id]) => el("button", {
+      "aria-pressed": String(id === label), onclick: () => { state.range = id; render(); },
+    }, id)));
+    const cut = ({ dates, values }) => (length === Infinity ? { dates, values } : { dates: dates.slice(-length - 1), values: values.slice(-length - 1) });
+    slot.replaceChildren(...[draw(data, cut, words)].flat(Infinity));
+  };
+  render();
+  loadHistory(file).then((full) => { data = full; note.remove(); render(); })
+    .catch(() => { note.textContent = "The full history could not be loaded, so this chart stops earlier."; });
+  return [buttons, slot, note];
+}
+
 function openSheet(symbol) {
   const asset = bySymbol[symbol], sheet = $("sheet");
   const mover = summary?.movers.find((item) => item.symbol === symbol && item.note);
@@ -244,9 +313,13 @@ function openSheet(symbol) {
       el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
     el("p", { class: "last" }, price(asset.last), " ", el("small", {},
       [asset.unit && `SGD per ${asset.unit.toLocaleString("en-SG")} ${symbol.slice(0, 3)}`, `close of ${day(asset.stale_from ?? screen.as_of)}`].filter(Boolean).join(" · "))),
-    bigChart(asset.chart, screen.dates, {
-      name: asset.name, tone: trend(asset.chart), format: price,
-      summary: (values) => `1 year: ${pct((values.at(-1) / values.find((v) => v !== null) - 1) * 100)}`,
+    rangedCharts(symbol, { dates: screen.dates, values: asset.chart }, (data, cut, words) => {
+      const { dates, values } = cut(data);
+      const tone = trend(values);
+      return bigChart(values, dates, {
+        name: asset.name, tone, format: price,
+        text: `${words && dates.length < data.dates.length ? words[0].toUpperCase() + words.slice(1) : `Since ${day(dates[0], { day: undefined, year: "numeric" })}`}: ${pct((values.at(-1) / values.find((v) => v !== null) - 1) * 100)}`,
+      });
     }),
     el("table", { class: "stats" },
       el("thead", {}, el("tr", {}, ["Period", "Move", "In SD", "1 SD is"].map((text) => el("th", { scope: "col" }, text)))),
@@ -255,8 +328,12 @@ function openSheet(symbol) {
         return el("tr", {}, el("th", { scope: "row" }, long), el("td", {}, pct(move.pct, 2)), el("td", {}, sd(move.sd)),
           el("td", {}, move.normal === null ? "n/a" : `±${move.normal.toFixed(2)}%`));
       }))),
+    el("table", { class: "stats highs" },
+      el("thead", {}, el("tr", {}, ["Below", "Date", "Distance", "In daily SD"].map((text) => el("th", { scope: "col" }, text)))),
+      el("tbody", {}, [["Peak", asset.peak], ["1-year high", asset.year_high]].map(([name, high]) => el("tr", {},
+        el("th", { scope: "row" }, name), el("td", {}, day(high.date, { year: "2-digit" })), el("td", {}, pct(high.pct)), el("td", {}, sd(high.sd)))))),
     el("p", { class: "rsi-line" }, "14-day RSI ", el("strong", {}, asset.rsi === null ? "n/a" : asset.rsi.toFixed(1)),
-      rsiZone(asset.rsi) && ({ high: ", overbought (70 or more)", low: ", oversold (30 or less)" })[rsiZone(asset.rsi)]),
+      rsiZone(asset.rsi) && `, ${rsiZone(asset.rsi)[3]}`),
     mover && [el("h3", {}, "AI note"), el("p", {}, mover.note), mover.sources.length > 0 && stories(mover.sources)],
     el("h3", {}, "Headlines"),
     items.length ? stories(items) : el("p", { class: "muted" }, "No recent headlines.")));
@@ -276,14 +353,14 @@ function renderInsights() {
   if (!data) return $("insights").replaceChildren(el("p", { class: "notice" }, "Correlations will appear after the next update."));
   $("insights").replaceChildren(
     el("div", { class: "group" }, el("h2", {}, "Rolling correlation"),
-      el("p", {}, "How closely assets move together, from \u22121 (opposite) to 1 (in step). \u201cVs mean\u201d is how far the latest value is from its two-year average.")),
+      el("p", {}, "How closely assets move together, from \u22121 (opposite) to 1 (in step). \u201cVs mean\u201d is how far the latest value is from its two-year mean. Charts are green above zero and red below, with the mean dashed.")),
     ...MEASURES.map(([id, title]) => el("div", { class: "group" }, el("h3", {}, title),
       el("table", { class: "screen insight" },
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Group"), el("th", { scope: "col", class: "c-wide", style: "text-align:left" }, "2Y"),
           el("th", { scope: "col", class: "c-move" }, "Latest"), el("th", { scope: "col", class: "c-move" }, "Vs mean"))),
         el("tbody", {}, data.items.map((item) => el("tr", { onclick: () => openCorrelation(item) },
-          el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, item.name)),
-          el("td", {}, sparkline(item[id].chart, "", true)),
+          el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, item.label)),
+          el("td", {}, correlationSpark(item[id].chart, item[id].mean)),
           el("td", { class: "move latest" }, corr(item[id].latest)),
           zCell(item[id].z))))))));
 }
@@ -293,16 +370,16 @@ function openCorrelation(item) {
     el("div", { class: "sheet-head" },
       el("div", {}, el("h2", { id: "sheet-title" }, item.name), el("p", { class: "muted small" }, item.note)),
       el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
-    MEASURES.map(([id, title]) => {
-      const m = item[id];
-      if (m.latest === null || !m.sd) return [el("h3", {}, title), el("p", { class: "muted" }, "Not enough history yet.")];
-      return [el("h3", {}, title),
-        bigChart(m.chart, dates.slice(-m.chart.length), {
-          name: `${item.name}, ${title}`, tone: "", format: corr, band: m,
-          summary: () => `Latest ${corr(m.latest)}, ${sd(m.z)} from the mean`,
+    rangedCharts(`corr-${item.id}`, Object.fromEntries(MEASURES.map(([id]) => [id, { dates: dates.slice(-item[id].chart.length), values: item[id].chart }])),
+      (data, cut) => MEASURES.map(([id, title]) => {
+        const m = item[id];
+        if (m.latest === null || !m.sd) return [el("h3", {}, title), el("p", { class: "muted" }, "Not enough history yet.")];
+        const part = cut(data[id]);
+        return [el("h3", {}, title), bigChart(part.values, part.dates, {
+          name: `${item.name}, ${title}`, tone: "", format: corr, mean: m.mean, text: `Latest ${corr(m.latest)}, ${sd(m.z)} from the mean`,
         })];
-    }),
-    el("p", { class: "muted small" }, "The dashed line is the two-year mean. The shaded band is 1 SD either side."),
+      })),
+    el("p", { class: "muted small" }, "The dashed line is the mean of the last two years. In early years a group has fewer assets, because some funds are newer."),
     el("table", { class: "stats" },
       el("thead", {}, el("tr", {}, ["Window", "Latest", "Mean", "1 SD is", "Vs mean"].map((text) => el("th", { scope: "col" }, text)))),
       el("tbody", {}, MEASURES.map(([id, , short]) => el("tr", {}, el("th", { scope: "row" }, short),
@@ -329,13 +406,25 @@ function renderChips() {
 }
 
 /* The published data is encrypted. pipeline/vault.py is the other half of this. */
+const keys = new Map();
+function deriveKey(salt, passphrase) {
+  const id = passphrase + new Uint8Array(salt).join();
+  if (!keys.has(id)) keys.set(id, crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"])
+    .then((material) => crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 },
+      material, { name: "AES-GCM", length: 256 }, false, ["decrypt"])));
+  return keys.get(id);
+}
 async function decrypt(blob, passphrase) {
-  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: blob.slice(0, 16), iterations: 600000 },
-    material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const key = await deriveKey(blob.slice(0, 16), passphrase);
   const packed = await crypto.subtle.decrypt({ name: "AES-GCM", iv: blob.slice(16, 28) }, key, blob.slice(28));
   return new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
 }
+async function loadHistory(file) {
+  const response = await fetch(`data/history/${file}.enc`, { cache: "no-cache" });
+  if (!response.ok) throw new Error(response.status);
+  return decrypt(await response.arrayBuffer(), unlockedWith);
+}
+let unlockedWith;
 function askPassphrase(blob, message) {
   const input = el("input", { type: "password", id: "passphrase", autocomplete: "current-password", required: true });
   const status = el("p", { class: "muted small", role: "status" }, message);
@@ -346,6 +435,7 @@ function askPassphrase(blob, message) {
     button.disabled = true;
     try {
       const data = await decrypt(blob, passphrase);
+      unlockedWith = passphrase;
       localStorage.setItem("passphrase", passphrase);
       $("unlock").hidden = true;
       render(data);
@@ -375,6 +465,7 @@ async function start() {
   let data;
   try { data = await decrypt(blob, saved); }
   catch { return askPassphrase(blob, "The passphrase has changed. Enter the new one."); }
+  unlockedWith = saved;
   render(data);
 }
 function render(data) {

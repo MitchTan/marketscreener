@@ -11,7 +11,10 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 - **1D, 1W, 1M.** Price changes over 1, 5 and 21 US trading days. Dividends are not included.
 - **SD.** The move divided by the standard deviation of all moves over the same horizon in the last 504 trading days
   (two years). A weekly move is compared with weekly moves. Colour starts at 1 SD and is strongest from 3 SD.
-- **RSI.** 14-day relative strength index with Wilder's smoothing. 70 or more is marked high, 30 or less low.
+- **RSI.** 14-day relative strength index with Wilder's smoothing. Above 70 is marked high and above 90 very high.
+  Below 30 is marked low and below 10 very low.
+- **Peak.** How far the price is below its highest close in the stored history, about 20 years at most. The second line
+  divides that by the standard deviation of one-day moves over two years. The detail view adds the one-year high.
 - **Big movers.** Assets that moved by more than 1.5 SD over any of the three periods.
 - **Rolling correlation.** For a group, the average correlation over every pair of its assets. The one-month figure uses
   21 daily moves. The two-month figure uses 5-day moves taken on each of 42 days, so the weeks overlap. The mean and SD
@@ -23,7 +26,7 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | Step | Command | Writes |
 |---|---|---|
 | Prices | `python -m pipeline.prices` | `data/prices/*.csv`, about 20 years at first, then only recent days |
-| Screen | `python -m pipeline.screen` | `site/data/screener.json` |
+| Screen | `python -m pipeline.screen` | `site/data/screener.json`, and one long series per asset in `site/data/history` |
 | News | `python -m pipeline.news` | `site/data/news.json` |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
 | Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |

@@ -3,17 +3,18 @@
 Everything is measured on US trading days, up to one shared as-of date. An
 asset with no price on that date carries its last one and is marked stale.
 """
+import shutil
 import statistics
 from datetime import date, datetime, timezone
 
-from .common import SITE_DATA, assets, legs, load_config, series_symbols, write_json
-from .correlation import correlations
+from .common import SITE_DATA, SITE_HISTORY, assets, legs, load_config, series_symbols, write_json
+from .correlation import MEASURES, correlations
 from .prices import read_series
 
 HORIZONS = {"1d": 1, "1w": 5, "1m": 21}  # in US trading days
 SD_WINDOW = 504  # two years of trading days
 MIN_SAMPLE = 252
-CHART_DAYS = 252  # one year
+CHART_DAYS = 253  # one year of changes
 RSI_DAYS = 14
 COVERAGE = 0.9
 MAX_CARRY = 5
@@ -91,6 +92,17 @@ def rsi(closes: list[float | None], days: int = RSI_DAYS) -> float | None:
     return round(100 * up / (up + down), 1)
 
 
+def from_high(closes: list[float | None], calendar: list[date], daily_sd: float | None) -> dict:
+    """Distance below the highest close, in percent and in daily standard deviations."""
+    high, day = max((close, day) for close, day in zip(closes, calendar) if close is not None)
+    pct = (closes[-1] / high - 1) * 100
+    return {
+        "pct": round(pct, 2) + 0.0,
+        "sd": None if not daily_sd else round(pct / daily_sd, 1) + 0.0,
+        "date": day.isoformat(),
+    }
+
+
 def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
     combined = {asset["symbol"]: combine(asset, series) for _, asset in assets(config)}
     calendar = sorted(series[config["calendar_symbol"]])
@@ -106,16 +118,22 @@ def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
             if closes[-1] is None:
                 print(f"{asset['symbol']}: no recent price, left out")
                 continue
+            move = moves(closes)
+            daily_sd = move["1d"]["normal"]
             row = {
                 "symbol": asset["symbol"],
                 "name": asset["name"],
                 "last": float(f"{closes[-1]:.6g}"),
-                "moves": moves(closes),
+                "moves": move,
+                "peak": from_high(closes, calendar, daily_sd),
+                "year_high": from_high(closes[-CHART_DAYS:], calendar[-CHART_DAYS:], daily_sd),
                 "rsi": rsi(closes),
                 "chart": [c and float(f"{c:.5g}") for c in closes[-CHART_DAYS:]],
             }
-            if "unit" in asset:
-                row["unit"] = asset["unit"]
+            for key in ("unit", "label"):
+                if key in asset:
+                    row[key] = asset[key]
+            row["history"] = [c and float(f"{c:.5g}") for c in closes]
             if age:
                 row["stale_from"] = calendar[-1 - age].isoformat()
             rows.append(row)
@@ -130,7 +148,25 @@ def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
         "dates": [day.isoformat() for day in calendar[-CHART_DAYS:]],
         "groups": groups,
         "correlations": correlations(config, aligned, calendar),
+        "calendar": [day.isoformat() for day in calendar],
     }
+
+
+def dated(values: list[float | None], calendar: list[str]) -> dict:
+    """A long series with its own dates, starting at its first value."""
+    first = next((i for i, value in enumerate(values) if value is not None), len(values))
+    return {"dates": calendar[len(calendar) - len(values) + first:], "values": values[first:]}
+
+
+def split_history(screen: dict) -> dict[str, dict]:
+    """Move the long series out of the screen, one file each, so the page opens fast."""
+    calendar, files = screen.pop("calendar"), {}
+    for group in screen["groups"]:
+        for asset in group["assets"]:
+            files[asset["symbol"]] = dated(asset.pop("history"), calendar)
+    for item in screen["correlations"]["items"]:
+        files[f"corr-{item['id']}"] = {m: dated(item[m].pop("history"), calendar) for m in MEASURES}
+    return files
 
 
 def report(series: dict[str, dict[date, float]], screen: dict) -> None:
@@ -156,6 +192,9 @@ def main() -> None:
     screen = build(config, series)
     figures = [item[m] for item in screen["correlations"]["items"] for m in ("daily", "weekly")]
     print(f"Correlations: {sum(f['z'] is not None for f in figures)} of {len(figures)} available")
+    shutil.rmtree(SITE_HISTORY, ignore_errors=True)
+    for name, content in split_history(screen).items():
+        write_json(SITE_HISTORY / f"{name}.json", content)
     write_json(SITE_DATA / "screener.json", screen)
     report(series, screen)
     print(f"Screener: as of {screen['as_of']}")
