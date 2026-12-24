@@ -147,3 +147,15 @@ def test_vault_round_trip_needs_the_passphrase():
     assert vault.decrypt(sealed, "correct horse battery") == b"prices"
     with pytest.raises(SystemExit):
         vault.decrypt(sealed, "wrong passphrase")
+
+
+def test_quality_log_flags_gaps_and_jumps_without_prices(capsys):
+    days = weekdays(700)
+    broken = walk(days, 2)
+    del broken[days[-10]]
+    broken[days[-5]] *= 2
+    series = {"SPY": walk(days, 1), "X": broken}
+    screen.report(series, screen.build(config(ETF, {"symbol": "X", "name": "X"}), series))
+    log = capsys.readouterr().out
+    assert "X: 1 missing days" in log and "X: large one-day moves" in log
+    assert f"{broken[days[-1]]:.4g}" not in log

@@ -108,12 +108,31 @@ def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
     }
 
 
+def report(series: dict[str, dict[date, float]], screen: dict) -> None:
+    """Log data-quality checks. The log is public, so it never shows prices."""
+    calendar = [day for day in sorted(series[load_config()["calendar_symbol"]]) if day.isoformat() <= screen["as_of"]][-SD_WINDOW:]
+    for symbol, values in sorted(series.items()):
+        missing = [day.isoformat() for day in calendar if day not in values]
+        if missing:
+            print(f"{symbol}: {len(missing)} missing days, latest {missing[-1]}")
+        limit = 0.04 if "/" in symbol else 0.15
+        days = sorted(values)
+        jumps = [b.isoformat() for a, b in zip(days, days[1:]) if abs(values[b] / values[a] - 1) > limit]
+        if jumps:
+            print(f"{symbol}: large one-day moves on {', '.join(jumps[-5:])}")
+    rows = [asset for group in screen["groups"] for asset in group["assets"]]
+    print(f"{len(rows)} assets, {sum('stale_from' in a for a in rows)} stale, "
+          f"{sum(a['moves']['1m']['sd'] is None for a in rows)} without two-year statistics")
+
+
 def main() -> None:
     config = load_config()
     symbols = {leg["symbol"] for _, asset in assets(config) for leg in legs(asset)}
     symbols.add(config["calendar_symbol"])
-    screen = build(config, {symbol: read_series(symbol) for symbol in symbols})
+    series = {symbol: read_series(symbol) for symbol in symbols}
+    screen = build(config, series)
     write_json(SITE_DATA / "screener.json", screen)
+    report(series, screen)
     print(f"Screener: as of {screen['as_of']}")
 
 
