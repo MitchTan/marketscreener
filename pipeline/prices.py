@@ -27,7 +27,7 @@ RESTATED = 0.02
 
 
 def last_complete_day(now: datetime) -> date:
-    """Yesterday in London. By then the US session and the FX day are both over."""
+    """Yesterday in London. The US session for that date is over by then."""
     return now.astimezone(ZoneInfo("Europe/London")).date() - timedelta(days=1)
 
 

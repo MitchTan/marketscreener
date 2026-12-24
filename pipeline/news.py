@@ -42,6 +42,19 @@ def parse_feed(xml: bytes, now: datetime) -> list[dict]:
     return items
 
 
+def fetch(session: requests.Session, query: str) -> bytes:
+    """One search. Google sometimes refuses a request in a quick series, so wait and retry."""
+    for wait in (5, 15, None):
+        response = session.get("https://news.google.com/rss/search", timeout=20, params={
+            "q": f"{query} when:{MAX_AGE_DAYS}d", "hl": "en-US", "gl": "US", "ceid": "US:en",
+        })
+        if response.status_code != 429 or wait is None:
+            break
+        time.sleep(wait)
+    response.raise_for_status()
+    return response.content
+
+
 def main() -> None:
     path = SITE_DATA / "news.json"
     previous = read_json(path, {"assets": {}})["assets"]
@@ -51,12 +64,7 @@ def main() -> None:
     out, failed = {}, 0
     for _, asset in assets(load_config()):
         try:
-            response = session.get("https://news.google.com/rss/search", timeout=20, params={
-                "q": f"{asset['news']} when:{MAX_AGE_DAYS}d",
-                "hl": "en-US", "gl": "US", "ceid": "US:en",
-            })
-            response.raise_for_status()
-            out[asset["symbol"]] = parse_feed(response.content, now)
+            out[asset["symbol"]] = parse_feed(fetch(session, asset["news"]), now)
         except (requests.RequestException, ET.ParseError, ValueError, TypeError) as exc:
             failed += 1
             out[asset["symbol"]] = previous.get(asset["symbol"], [])

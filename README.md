@@ -6,8 +6,8 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 ## What the numbers mean
 
 - **As-of date.** Every asset shows the same date: the last US trading day that has fully finished everywhere. All
-  ETFs are US-listed, so they share one close. FX closes at the end of the day in London, a few hours
-  after New York. FX moves on US holidays are included in the next US trading day.
+  ETFs are US-listed, so they share one close. FX uses Twelve Data's daily close for the same date, whose
+  cut-off hour can differ from the New York close by a few hours. FX moves on US holidays are included in the next US trading day.
 - **1D, 1W, 1M.** Price changes over 1, 5 and 21 US trading days. Dividends are not included.
 - **SD.** The move divided by the standard deviation of all moves over the same horizon in the last 504 trading days
   (two years). A weekly move is compared with weekly moves. Colour starts at 1 SD and is strongest from 3 SD.
