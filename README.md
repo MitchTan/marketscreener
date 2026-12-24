@@ -72,6 +72,11 @@ The files appear in `data/prices`, which git ignores. Keep it that way, because 
    everything with the new one. Nothing is downloaded again.
 4. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
 
+## Day and night colours
+
+The button at the top switches between Auto, Day and Night, and each device remembers its choice. Auto follows the
+device's clock: night from 7pm to 7am. The hours are in `site/theme.js`.
+
 ## Counting visits
 
 The page keeps plain totals on [Abacus](https://v2.jasoncameron.dev/abacus), a free counting service that needs no account.

@@ -5,19 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Market Screener</title>
 <meta name="description" content="Daily moves across countries, sectors, commodities, SGD FX and rates.">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141617" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-title" content="Screener">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="styles.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <header class="top">
   <div class="title">
-    <h1>Market Screener</h1>
-    <p id="asof"></p>
+    <div>
+      <h1>Market Screener</h1>
+      <p id="asof"></p>
+    </div>
+    <button id="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><span></span></button>
   </div>
   <nav class="tabs" role="tablist" aria-label="Views">
     <button role="tab" id="tab-markets" aria-controls="markets" aria-selected="true">Markets</button>
