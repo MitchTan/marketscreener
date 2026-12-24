@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Market Screener</title>
+<meta name="description" content="Daily moves across countries, sectors, commodities, SGD FX and rates.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141617" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Screener">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>Market Screener</h1>
+    <p id="asof"></p>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-markets" aria-controls="markets" aria-selected="true">Markets</button>
+    <button role="tab" id="tab-briefing" aria-controls="briefing" aria-selected="false">Briefing</button>
+    <button role="tab" id="tab-news" aria-controls="news" aria-selected="false">News</button>
+  </nav>
+  <div class="chips" id="chips" role="group" aria-label="Asset class"></div>
+</header>
+<main>
+  <p id="notice" class="notice" hidden></p>
+  <section id="markets" role="tabpanel" aria-labelledby="tab-markets"></section>
+  <section id="briefing" role="tabpanel" aria-labelledby="tab-briefing" hidden></section>
+  <section id="news" role="tabpanel" aria-labelledby="tab-news" hidden></section>
+</main>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<script src="app.js"></script>
+</body>
+</html>

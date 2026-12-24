@@ -1,0 +1,121 @@
+"""Step 2: put every asset on one calendar and compute the moves.
+
+Everything is measured on US trading days, up to one shared as-of date. An
+asset with no price on that date carries its last one and is marked stale.
+"""
+import statistics
+from datetime import date, datetime, timezone
+
+from .common import SITE_DATA, assets, legs, load_config, write_json
+from .prices import read_series
+
+HORIZONS = {"1d": 1, "1w": 5, "1m": 21}  # in US trading days
+SD_WINDOW = 504  # two years of trading days
+MIN_SAMPLE = 252
+CHART_DAYS = 126  # six months
+COVERAGE = 0.9
+MAX_CARRY = 5
+
+
+def combine(asset: dict, series: dict[str, dict[date, float]]) -> dict[date, float]:
+    """Multiply an asset's legs together, on days when all of them have a price."""
+    parts = [(series[leg["symbol"]], leg.get("invert", False)) for leg in legs(asset)]
+    days = set.intersection(*(set(values) for values, _ in parts))
+    out = {}
+    for day in days:
+        value = float(asset.get("unit", 1))
+        for values, invert in parts:
+            value = value / values[day] if invert else value * values[day]
+        out[day] = value
+    return out
+
+
+def pick_as_of(calendar: list[date], combined: list[dict[date, float]]) -> date:
+    """The latest US trading day on which nearly every asset has a price."""
+    for day in reversed(calendar[-10:]):
+        if sum(day in values for values in combined) >= COVERAGE * len(combined):
+            return day
+    raise SystemExit("No recent day has prices for enough assets.")
+
+
+def align(values: dict[date, float], calendar: list[date]) -> tuple[list[float | None], int]:
+    """Closes on the calendar, and how many days old the last one is."""
+    out, last, age = [], None, 0
+    for day in calendar:
+        if day in values:
+            last, age = values[day], 0
+        else:
+            age += 1
+        out.append(last if age <= MAX_CARRY else None)
+    return out, age
+
+
+def moves(closes: list[float | None]) -> dict:
+    """Percent change and size in standard deviations for each horizon.
+
+    The standard deviation is that of all moves over the same horizon that
+    ended in the last two years, so a weekly move is compared with weekly moves.
+    """
+    out = {}
+    for name, step in HORIZONS.items():
+        changes = [
+            now / before - 1 if now and before else None
+            for before, now in zip(closes, closes[step:])
+        ]
+        latest = changes[-1] if changes else None
+        sample = [change for change in changes[-SD_WINDOW:] if change is not None]
+        sd = statistics.stdev(sample) if len(sample) >= MIN_SAMPLE else None
+        out[name] = {
+            "pct": None if latest is None else round(latest * 100, 3),
+            "sd": None if latest is None or not sd else round(latest / sd, 2),
+            "normal": None if not sd else round(sd * 100, 3),
+        }
+    return out
+
+
+def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
+    combined = {asset["symbol"]: combine(asset, series) for _, asset in assets(config)}
+    calendar = sorted(series[config["calendar_symbol"]])
+    as_of = pick_as_of(calendar, list(combined.values()))
+    calendar = [day for day in calendar if day <= as_of]
+
+    groups = []
+    for group in config["groups"]:
+        rows = []
+        for asset in group["assets"]:
+            closes, age = align(combined[asset["symbol"]], calendar)
+            if closes[-1] is None:
+                print(f"{asset['symbol']}: no recent price, left out")
+                continue
+            row = {
+                "symbol": asset["symbol"],
+                "name": asset["name"],
+                "last": float(f"{closes[-1]:.6g}"),
+                "moves": moves(closes),
+                "chart": [c and float(f"{c:.5g}") for c in closes[-CHART_DAYS:]],
+            }
+            if "unit" in asset:
+                row["unit"] = asset["unit"]
+            if age:
+                row["stale_from"] = calendar[-1 - age].isoformat()
+            rows.append(row)
+        groups.append({k: group[k] for k in ("id", "name", "short", "note")} | {"assets": rows})
+    return {
+        "as_of": as_of.isoformat(),
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "dates": [day.isoformat() for day in calendar[-CHART_DAYS:]],
+        "groups": groups,
+    }
+
+
+def main() -> None:
+    config = load_config()
+    symbols = {leg["symbol"] for _, asset in assets(config) for leg in legs(asset)}
+    symbols.add(config["calendar_symbol"])
+    screen = build(config, {symbol: read_series(symbol) for symbol in symbols})
+    write_json(SITE_DATA / "screener.json", screen)
+    print(f"Screener: as of {screen['as_of']}")
+
+
+if __name__ == "__main__":
+    main()
