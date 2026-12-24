@@ -10,7 +10,8 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
   cut-off hour can differ from the New York close by a few hours. FX moves on US holidays are included in the next US trading day.
 - **1D, 1W, 1M.** Price changes over 1, 5 and 21 US trading days. Dividends are not included.
 - **SD.** The move divided by the standard deviation of all moves over the same horizon in the last 504 trading days
-  (two years). A weekly move is compared with weekly moves. Colour starts at 1 SD and is strongest from 3 SD.
+  (two years). A weekly move is compared with weekly moves. Every move is green or red unless it
+  rounds to zero, and the colour is strongest from 3 SD.
 - **RSI.** 14-day relative strength index with Wilder's smoothing. Above 70 is marked high and above 90 very high.
   Below 30 is marked low and below 10 very low.
 - **Peak.** How far the price is below its highest close in the stored history, about 20 years at most. The second line
@@ -19,10 +20,10 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 - **Rolling correlation.** For a group, the average correlation over every pair of its assets. The one-month figure uses
   21 daily moves. The two-month figure uses 5-day moves taken on each of 42 days, so the weeks overlap. The mean and SD
   it is compared with cover the last two years. FX pairs all share the SGD, which lifts their correlation.
-- **Dispersion.** Each day, the standard deviation of a group's one-day returns around their average, smoothed over 5
+- **Dispersion.** Each day, the standard deviation of a group's one-day returns around their average, smoothed over 10
   days. The chart shows how many SDs that is above or below its mean of the previous two years.
 - **Cyclicals vs defensives.** The average one-day return of the cyclical side less that of the defensive side, smoothed
-  over 5 days and divided by its SD of the previous two years. The sides are listed in `config/assets.json`.
+  over 10 days and divided by its SD of the previous two years. The sides are listed in `config/assets.json`.
 - **FX.** SGD per unit of foreign currency, built from each currency's US dollar rate. Up means a weaker SGD.
 
 ## How it works

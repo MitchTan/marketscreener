@@ -58,14 +58,15 @@ function ago(iso) {
 }
 const safeLink = (url) => (/^https:\/\//.test(url) ? url : undefined);
 
-/* Shade by size in SD: nothing under 1, strongest at 3 and above. */
-function moveCell(move, digits) {
-  const size = move.sd === null ? 0 : Math.min(Math.abs(move.sd), 3);
-  const heat = size < 1 ? 0 : 0.1 + (size - 1) * 0.14;
-  return el("td", { class: "move" }, el("div", {
-    class: `${move.pct >= 0 ? "up" : "down"}${heat ? " heat" : ""}`, style: `--heat:${heat.toFixed(2)}`,
-  }, short(move.pct, digits), el("small", {}, sigma(move.sd))));
+/* Green or red unless the figure reads as zero: faint for small moves, strongest at 3 SD and above.
+   perSd is how many of the move's own SDs count as one, for moves measured on another scale. */
+function moveCell(move, digits, perSd = 1) {
+  const text = short(move.pct, digits), size = Math.min(Math.abs(move.sd ?? 0) / perSd, 3);
+  const heat = size < 1 ? 0.07 + size * 0.05 : 0.12 + (size - 1) * 0.13;
+  const tone = text.startsWith("+") ? "up heat" : text.startsWith("\u2212") ? "down heat" : "";
+  return el("td", { class: "move" }, el("div", { class: tone, style: `--heat:${heat.toFixed(2)}` }, text, el("small", {}, sigma(move.sd))));
 }
+const PEAK_SCALE = Math.sqrt(21); // a drop from the peak is in daily SDs, so shade it by monthly ones
 
 function linePath(values, x, y) {
   let path = "", drawing = false;
@@ -85,11 +86,30 @@ function range(values) {
 function trend(values) {
   return values.at(-1) >= values.find((value) => value !== null) ? "rise" : "fall";
 }
+/* Ticks and short date labels under a small chart: quarter starts for a year or less, years beyond that.
+   A compact axis has room on a phone for only the label nearest the middle, so the rest are marked "extra". */
+function miniAxis(dates, compact = false) {
+  const inMonths = dates.length && new Date(dates.at(-1)) - new Date(dates[0]) < 400 * 864e5;
+  const part = inMonths ? 7 : 4;
+  let marks = dates.map((_, i) => i).filter((i) => i && dates[i].slice(0, part) !== dates[i - 1].slice(0, part)
+    && (!inMonths || ["01", "04", "07", "10"].includes(dates[i].slice(5, 7))));
+  const every = Math.ceil(marks.length / 4);
+  marks = marks.filter((_, k) => (marks.length - 1 - k) % every === 0);
+  const offCentre = (i) => Math.abs(i / (dates.length - 1) - 0.5);
+  const middle = marks.reduce((best, i) => (offCentre(i) < offCentre(best) ? i : best), marks[0]);
+  return el("div", { class: "axis", "aria-hidden": "true" }, marks.map((i) => {
+    const at = (1 + (i / (dates.length - 1)) * 56) / 60 * 100, style = `left:${at.toFixed(1)}%`;
+    const place = at < 12 ? "first" : at > 88 ? "final" : "";
+    return [el("i", { style }), el("span", { class: `${place} ${compact && i !== middle ? "extra" : ""}`, style },
+      inMonths ? day(dates[i], { day: undefined }).slice(0, 3) : `\u2019${dates[i].slice(2, 4)}`)];
+  }));
+}
+/* The dashed line marks where the period started. */
 function sparkline(values, tone) {
-  const { low, span } = range(values);
+  const { low, span } = range(values), from = values.find((value) => value !== null);
   const x = (i) => 1 + (i / (values.length - 1)) * 56, y = (v) => 25 - ((v - low) / span) * 22;
   const node = svg("svg", { class: `spark ${tone}`, viewBox: "0 0 60 28", preserveAspectRatio: "none", "aria-hidden": "true" },
-    svg("path", { d: linePath(values, x, y) }));
+    svg("path", { class: "from", d: `M0 ${y(from)}H60` }), svg("path", { d: linePath(values, x, y) }));
   return node;
 }
 /* The two shapes between a line and zero: green where it is above, red where it is below. */
@@ -139,7 +159,7 @@ function renderMarkets() {
   const shown = state.bigOnly ? groups.filter((group) => group.assets.some(isBigMover)) : groups;
   const lead = el("button", { class: "lead", onclick: () => show("briefing") },
     el("span", {}, summary?.by === "claude" ? "AI briefing" : "Today"), summary?.headline ?? "");
-  const legend = el("p", { class: "muted small", style: "padding-top:10px" }, "Small figures are in SD (σ). Peak is the drop from the highest close, with its SD based on daily moves.");
+  const legend = el("p", { class: "muted small", style: "padding-top:10px" }, "Small figures are in SD (σ), and stronger colour means a more unusual move. Peak is the drop from the highest close, with its SD based on daily moves. The dashed line on each chart is the price a year ago.");
   $("markets").replaceChildren(...(summary && state.group === "all" ? [lead] : []), filter, legend, ...shown.map(marketGroup),
     ...(shown.length ? [] : [el("p", { class: "group muted" }, "Nothing here moved that much.")]));
 }
@@ -162,9 +182,9 @@ function marketGroup(group) {
       el("tbody", {}, rows.map((asset) => el("tr", { onclick: () => openSheet(asset.symbol) },
         el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, asset.label ?? asset.name,
           el("small", {}, asset.symbol + (asset.stale_from ? ` · ${day(asset.stale_from)}` : "")))),
-        el("td", {}, sparkline(asset.chart, trend(asset.chart))),
+        el("td", {}, sparkline(asset.chart, trend(asset.chart)), miniAxis(screen.dates, true)),
         HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)),
-        el("td", { class: "move" }, el("div", {}, short(asset.peak.pct, 1), el("small", {}, sigma(asset.peak.sd)))), rsiCell(asset.rsi))))));
+        moveCell(asset.peak, 1, PEAK_SCALE), rsiCell(asset.rsi))))));
 }
 const RSI_ZONES = [
   [(v) => v > 90, "very-high", "v. high", "very high, above 90"], [(v) => v > 70, "high", "high", "high, above 70"],
@@ -246,7 +266,7 @@ function dateTicks(dates) {
     .map((i) => [i, n > 700 ? dates[i].slice(0, 4) : day(dates[i], options)]);
 }
 /* options: name, tone, format, text (shown until you touch the chart), and for correlations mean. */
-function bigChart(values, dates, { name, tone, format, text, mean, zero, look = "" }) {
+function bigChart(values, dates, { name, tone, format, text, mean, zero, from, look = "" }) {
   const width = Math.min(document.documentElement.clientWidth, 720) - 24, height = 170;
   const signedChart = zero || mean !== undefined, meanLine = mean !== undefined;
   const { low, high, span } = range(signedChart ? [...values, 0, mean ?? 0] : values);
@@ -270,6 +290,7 @@ function bigChart(values, dates, { name, tone, format, text, mean, zero, look = 
     node.append(svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, words));
   };
   for (const value of high === low ? [high] : [high, low]) { node.append(across(value, "grid")); label(value, format(value)); }
+  if (from !== undefined) { node.append(across(from, "from")); label(from, "start"); }
   if (signedChart) label(0, "0");
   if (meanLine) label(mean, "mean");
   for (const [i, words] of dateTicks(dates)) {
@@ -330,7 +351,7 @@ function openSheet(symbol) {
       const { dates, values } = cut(data);
       const tone = trend(values);
       return bigChart(values, dates, {
-        name: asset.name, tone, format: price,
+        name: asset.name, tone, format: price, from: values.find((v) => v !== null),
         text: `${words && dates.length < data.dates.length ? words[0].toUpperCase() + words.slice(1) : `Since ${day(dates[0], { day: undefined, year: "numeric" })}`}: ${pct((values.at(-1) / values.find((v) => v !== null) - 1) * 100)}`,
       });
     }),
@@ -363,17 +384,18 @@ function zCell(z) {
 }
 const SPREADS = {
   dispersion: {
-    title: "Dispersion", look: "neutral", columns: ["1W avg", "Vs normal"],
-    about: "How differently the assets in a group are moving. Each day takes the standard deviation of their returns around the group average, smoothed over a week. The chart shows it in SD from its two-year mean: above zero, assets are moving further apart than usual.",
+    title: "Dispersion", look: "neutral", columns: ["2W avg", "Vs normal"],
+    about: "How differently the assets in a group are moving. Each day takes the standard deviation of their returns around the group average, as a two-week moving average. The chart shows it in SD from its two-year mean: above zero, assets are moving further apart than usual.",
     detail: "Each point compares that day with the two years before it.",
   },
   cyclicals: {
-    title: "Cyclicals vs defensives", look: "", columns: ["1W gap", "In SD"],
-    about: "The cyclical side\u2019s average daily return less the defensive side\u2019s, smoothed over a week and shown in SD of the past two years. Green means cyclicals are ahead, red means defensives are.",
-    detail: "Each point is divided by the SD of the two years before it. The 1W gap adds up the week\u2019s daily differences.",
+    title: "Cyclicals vs defensives", look: "", columns: ["2W gap", "In SD"],
+    about: "The cyclical side\u2019s average daily return less the defensive side\u2019s, as a two-week moving average, shown in SD of the past two years. Green means cyclicals are ahead, red means defensives are.",
+    detail: "Each point is divided by the SD of the two years before it. The 2W gap adds up the daily differences over the two weeks.",
   },
 };
 function insightTable(columns, items, cells) {
+  const axis = lastPart(screen.insights.dates, state.insightRange, WEEKLY);
   return el("table", { class: "screen insight" },
     el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Group"), el("th", { scope: "col", class: "c-wide", style: "text-align:left" }, state.insightRange),
       columns.map((name) => el("th", { scope: "col", class: "c-move" }, name)))),
@@ -381,7 +403,7 @@ function insightTable(columns, items, cells) {
       const { open, spark, latest, z } = cells(item);
       return el("tr", { onclick: open },
         el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, item.label)),
-        el("td", {}, spark), el("td", { class: "move latest" }, latest), zCell(z));
+        el("td", {}, spark, miniAxis(axis)), el("td", { class: "move latest" }, latest), zCell(z));
     })));
 }
 function renderInsights() {

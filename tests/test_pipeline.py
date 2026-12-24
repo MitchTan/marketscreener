@@ -252,10 +252,10 @@ def test_dispersion_is_the_spread_of_returns_around_their_average():
     assert spread.cross_section([[0.01], [0.02], [None]]) == [None]
 
 
-def test_gap_and_weekly_smoothing():
+def test_gap_and_smoothing():
     out = spread.gap([[0.03], [0.01]], [[0.005]])
     assert out == [pytest.approx(0.015)]
-    assert spread.smooth([None, 1, 2, 3, 4, 5]) == [None] * 5 + [3]
+    assert spread.smooth([None, *range(1, 11)]) == [None] * 10 + [5.5]
 
 
 @pytest.mark.parametrize("centred", [True, False])

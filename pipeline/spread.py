@@ -1,6 +1,6 @@
 """Dispersion and cyclicals against defensives, for the Insights page.
 
-Both start from one-day returns, are smoothed over one week, and are then shown
+Both start from one-day returns, are smoothed over two weeks, and are then shown
 in standard deviations of their own previous two years. Each day is judged only
 against the past, so a chart never changes after the fact.
 """
@@ -8,7 +8,7 @@ import math
 
 from .correlation import STATS, changes, sampled
 
-SMOOTH = 5  # one week
+SMOOTH = 10  # two weeks
 MIN_MEMBERS = 3
 MIN_STATS = 252
 
@@ -86,7 +86,7 @@ def dispersion(config: dict, aligned: dict[str, list[float | None]]) -> list[dic
 
 
 def cyclicals(config: dict, aligned: dict[str, list[float | None]]) -> list[dict]:
-    """The latest value is the gap added up over the week, which is easier to picture than its daily average."""
+    """The latest value is the gap added up over the two weeks, which is easier to picture than its daily average."""
     out = []
     for pair in config.get("cyclical_pairs", []):
         first, second = ([changes(aligned[s], 1) for s in pair[side]] for side in ("cyclical", "defensive"))
