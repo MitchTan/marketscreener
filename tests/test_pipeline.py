@@ -102,7 +102,13 @@ def test_response_is_read_for_one_or_many_symbols():
 
 
 def test_only_finished_days_are_used():
-    # 08:37 in Singapore: the previous day has just ended in London.
+    # 06:23 in Singapore, winter and summer: New York has closed, but the day is not over in London.
+    winter, summer = datetime(2026, 12, 23, 22, 23, tzinfo=timezone.utc), datetime(2026, 7, 7, 22, 23, tzinfo=timezone.utc)
+    assert prices.last_complete_day(winter) == date(2026, 12, 23) and not prices.is_final(date(2026, 12, 23), winter)
+    assert prices.last_complete_day(summer) == date(2026, 7, 7) and not prices.is_final(date(2026, 7, 7), summer)
+    assert prices.is_final(date(2026, 12, 23), datetime(2026, 12, 24, 0, 37, tzinfo=timezone.utc))
+    # A weekend has no prices of its own.
+    assert prices.last_complete_day(datetime(2026, 12, 27, 22, 23, tzinfo=timezone.utc)) == date(2026, 12, 25)
     assert prices.last_complete_day(datetime(2026, 12, 24, 0, 37, tzinfo=timezone.utc)) == date(2026, 12, 23)
     # Late evening UTC: the same day is still trading.
     assert prices.last_complete_day(datetime(2026, 12, 23, 21, 0, tzinfo=timezone.utc)) == date(2026, 12, 22)
@@ -283,3 +289,31 @@ def test_insights_cover_every_configured_item():
         for item in insights[kind]:
             assert item["z"] == item["chart"][-1] == files[f"{kind}-{item['id']}"]["z"]["values"][-1]
             assert "history" not in item
+
+
+def test_early_closes_are_read_once_more_when_the_day_is_final(monkeypatch, tmp_path):
+    clock, calls = [datetime(2026, 12, 23, 22, 23, tzinfo=timezone.utc)], []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    def update(client, symbols):
+        calls.append(list(symbols))
+        for symbol in symbols:
+            prices.write_series(symbol, {date(2026, 12, 23): 1.0})
+        prices.write_json(prices.HISTORY, {"EUR/USD": "2026-12-23"})
+        return {}
+
+    monkeypatch.setattr(prices, "datetime", Clock)
+    monkeypatch.setattr(prices, "update", update)
+    monkeypatch.setattr(prices, "series_symbols", lambda config: ["EUR/USD"])
+    monkeypatch.setattr(prices, "HISTORY", tmp_path / "history.json")
+    monkeypatch.setattr(prices, "EARLY", tmp_path / "early.json")
+    monkeypatch.setattr(prices, "price_file", lambda symbol: tmp_path / "eurusd.csv")
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "x")
+    for now in ((23, 22, 23), (23, 23, 7), (24, 0, 37), (24, 6, 17)):
+        clock[0] = datetime(2026, 12, *now, tzinfo=timezone.utc)
+        prices.main()
+    assert calls == [["EUR/USD"], [], ["EUR/USD"], []]

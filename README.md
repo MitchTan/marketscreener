@@ -50,8 +50,9 @@ branch, replaced each day. If more than a fifth of price downloads fail, the job
    - `ANTHROPIC_API_KEY`, optional. Without it the briefing is a plain list of the most unusual moves. A repository
      variable named `SUMMARY_MODEL` changes the model.
 3. In **Actions > Daily update**, choose **Run workflow**. The first run takes about 12 minutes because of the free
-   plan's limit of 8 prices a minute. After that it runs at about 08:37 Singapore time every day, with a
-   second run at 11:37 in case the first fails.
+   plan's limit of 8 prices a minute. After that it runs at about 06:23 Singapore time every day, after the
+   New York close. Runs at 07:07, 08:37 and 14:17 catch up if GitHub starts one late or skips it. The first run from
+   08:37 also reads the closes once more, because currencies trade on after New York closes.
 
 ## Using the price history
 
@@ -83,7 +84,8 @@ encrypted store.
   Singapore has no calendar a program can read, so its dates are the usual ones and are marked that way.
 - **Forecast changes.** Every run notes each forecast until the release, one value a day.
 - **Actual figures** come from the office that publishes them. Where there is no free official source, such as the ISM
-  surveys, the figure is filled in from the "previous" value of the next report.
+  surveys, Claude searches the web for it and the page links to where it was found. `pipeline/lookup.py` limits this to
+  12 releases a day and 8 searches a run. If that finds nothing, the "previous" value of the next report is used.
 - **BLS figures** (CPI, jobs, PPI) can arrive a day late. Requests without a key are limited per address, so a run may
   miss them and the next one tries again.
 

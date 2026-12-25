@@ -531,7 +531,7 @@ function renderReleases() {
       button("Key only", pick.keyOnly, { keyOnly: !pick.keyOnly }), select),
     el("p", { class: "muted small", style: "padding-top:10px" }, ahead
       ? "Singapore time. Forecasts appear in the week of the release. Tap a row for its past figures and how the forecast has changed."
-      : "Singapore time. Surprise is actual less forecast: green is above and red is below, which is not the same as good or bad. A dash means no free official figure yet."),
+      : "Singapore time. Surprise is actual less forecast: green is above and red is below, which is not the same as good or bad. A dash means no figure found yet."),
     shown.length ? el("table", { class: "screen releases" },
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Release"), heads.map((name) => el("th", { scope: "col", class: "c-figure" }, name)))),
       el("tbody", {}, rows)) : el("p", { class: "group muted" }, `Nothing ${ahead ? "coming up" : "came out"} in this period for these filters.`),
@@ -572,6 +572,8 @@ function openRelease(event) {
       el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
     statsTable(isOut ? ["", "Actual", "Forecast", "Surprise", "Previous"] : ["", "Forecast", "Previous"],
       [isOut ? ["Figure", figure(event.actual), figure(event.forecast), gapText(event.surprise, event.actual), figure(event.previous)] : ["Figure", figure(event.forecast), figure(event.previous)]]),
+    event.by === "web" && el("p", { class: "muted small" }, "Claude found the actual figure on the web: ",
+      el("a", { href: safeLink(event.link), target: "_blank", rel: "noopener noreferrer" }, new URL(event.link).hostname.replace(/^www\./, "")), "."),
     event.by === "next report" && el("p", { class: "muted small" }, "The actual figure is the \u201cprevious\u201d value given in the next report, so it may include a revision."),
     isOut ? [history(), forecasts()] : [forecasts(), history()],
     reports.length > 1 && [el("h3", {}, "Forecast against actual"), statsTable(["Date", "Actual", "Forecast", "Surprise"],

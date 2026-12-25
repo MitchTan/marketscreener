@@ -58,7 +58,7 @@ def open_store(blob: bytes, passphrase: str, old: str) -> bytes:
 
 
 def stored_files() -> list[Path]:
-    return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json"), *(ROOT / "data").glob("history.json"), *(ROOT / "data").glob("releases.json")])
+    return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json"), *(ROOT / "data").glob("history.json"), *(ROOT / "data").glob("early.json"), *(ROOT / "data").glob("releases.json")])
 
 
 def main() -> None:

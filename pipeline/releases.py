@@ -3,7 +3,7 @@
 Forecasts come from Forex Factory's public feed, which covers the current week. Every run notes
 each forecast, so changes before a release are kept. Actual figures come from the statistics office
 or central bank that publishes them. Where no official source is free to read, the figure is filled
-in from the "previous" value of the next report. Everything is kept in data/releases.json.
+in by a web search (lookup.py) or from the "previous" value of the next report. Everything is kept in data/releases.json.
 """
 import csv
 import functools
@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from . import lookup
 from .common import ROOT, SITE_DATA, SITE_HISTORY, USER_AGENT, read_json, write_json
 
 STORE = ROOT / "data" / "releases.json"
@@ -313,7 +314,7 @@ def fill_actuals(events: list[dict], config: dict, series: dict, now: datetime) 
     releases, stamp = {r["id"]: r for r in config["releases"]}, now.isoformat()
     for event in sorted(events, key=lambda e: e["at"]):
         release, stored = releases.get(event["id"]), series.get(event["id"])
-        if event.get("actual"):
+        if event.get("actual") and event.get("by") != "web":
             continue
         if event["at"] > stamp:
             if stored:
@@ -325,8 +326,11 @@ def fill_actuals(events: list[dict], config: dict, series: dict, now: datetime) 
         recent = days_apart(event["at"], stamp) <= WAIT_DAYS
         if stored and recent and not event.get("usual") and is_out(release, event, stored):
             event.update(actual=written(stored["points"][-1][1], release), by="official", period=stored["points"][-1][0])
+            event.pop("link", None)
             if not event["previous"] and len(stored["points"]) > 1:
                 event["previous"] = written(stored["points"][-2][1], release)
+            continue
+        if event.get("actual"):  # found on the web; only an official figure replaces it
             continue
         after = [e for e in events if e["base"] == event["base"] and e.get("feed") and event["at"] < e["at"] and days_apart(e["at"], event["at"]) < 110]
         if after and (value := min(after, key=lambda e: e["at"])["previous"]):
@@ -338,7 +342,7 @@ def fill_actuals(events: list[dict], config: dict, series: dict, now: datetime) 
 def refresh(config: dict, series: dict, events: list[dict], now: datetime, log) -> None:
     """Read each official series that has a figure due, or has not been read for a week."""
     today, stamp = now.date().isoformat(), now.isoformat()
-    due_ids = {e["id"] for e in events if e["id"] and not e.get("actual") and e["at"] <= stamp and days_apart(e["at"], stamp) <= WAIT_DAYS}
+    due_ids = {e["id"] for e in events if e["id"] and (not e.get("actual") or e["by"] == "web") and e["at"] <= stamp and days_apart(e["at"], stamp) <= WAIT_DAYS}
     stale = lambda i: i not in series or (now.date() - date.fromisoformat(series[i]["read"])).days >= REFRESH_DAYS
     due = [r for r in config["releases"] if r["id"] in due_ids or stale(r["id"])]
     bls, failed = {}, 0
@@ -409,7 +413,7 @@ def for_page(config: dict, store: dict, now: datetime) -> tuple[dict, dict[str, 
         events.append({
             "at": event["at"], "usual": event.get("usual", False), "country": event["country"], "name": release["name"] if release else event["title"],
             "topic": release["topic"] if release else topic(event["title"]), "key": bool(release) or event["impact"] in ("High", "Medium"),
-            "forecast": forecast, "previous": event["previous"], "actual": event.get("actual", ""), "by": event.get("by", ""),
+            "forecast": forecast, "previous": event["previous"], "actual": event.get("actual", ""), "by": event.get("by", ""), "link": event.get("link", ""),
             "surprise": surprise(event), "log": event["forecasts"], "base": event["base"],
         })
     reports = {}  # past forecasts against figures, which build up from the first run
@@ -441,6 +445,7 @@ def main() -> None:
     refresh(config, store["series"], store["events"], now, print)
     store["events"] = add_scheduled(store["events"], config, store["series"], now, lambda _: None)  # series can bring a next date
     fill_actuals(store["events"], config, store["series"], now)
+    lookup.fill(store["events"], now, split_figure)
     write_json(STORE, store)
     page, files = for_page(config, store, now)
     write_json(SITE_DATA / "releases.json", page)

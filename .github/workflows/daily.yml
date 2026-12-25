@@ -2,11 +2,14 @@ name: Daily update
 
 on:
   schedule:
-    # 08:37 Singapore time every day, after the US close and the end of the
-    # London FX day. Prices only change on some days, but forecasts for economic
-    # releases are noted daily. The second run catches a missed or failed first one.
+    # Times are UTC. 06:23 Singapore time every day, after the New York close, so
+    # the page is ready soon after 06:30. GitHub can start a run late or skip it,
+    # so 07:07, 08:37 and 14:17 catch up. From 08:37 the day is over in London too,
+    # and closes read early are read once more.
+    - cron: "23 22 * * *"
+    - cron: "7 23 * * *"
     - cron: "37 0 * * *"
-    - cron: "37 3 * * *"
+    - cron: "17 6 * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -90,6 +93,9 @@ jobs:
       - run: python -m pipeline.screen
       - run: python -m pipeline.news
       - run: python -m pipeline.releases
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
       - run: python -m pipeline.summary
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

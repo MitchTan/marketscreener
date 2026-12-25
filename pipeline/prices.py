@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .common import HISTORY, USER_AGENT, load_config, price_file, read_json, series_symbols, write_json
+from .common import EARLY, HISTORY, USER_AGENT, load_config, price_file, read_json, series_symbols, write_json
 
 URL = "https://api.twelvedata.com/time_series"
 # The free plan allows 8 symbols a minute and 800 a day.
@@ -28,8 +28,15 @@ RESTATED = 0.02
 
 
 def last_complete_day(now: datetime) -> date:
-    """Yesterday in London. The US session for that date is over by then."""
-    return now.astimezone(ZoneInfo("Europe/London")).date() - timedelta(days=1)
+    """The latest weekday whose US session is over, allowing an hour after the 4pm New York close."""
+    local = now.astimezone(ZoneInfo("America/New_York"))
+    day = local.date() if local.hour >= 17 else local.date() - timedelta(days=1)
+    return day - timedelta(days=max(day.weekday() - 4, 0))
+
+
+def is_final(day: date, now: datetime) -> bool:
+    """Whether that day has also ended in London, where currencies trade on after the New York close."""
+    return now.astimezone(ZoneInfo("Europe/London")).date() > day
 
 
 def parse(symbols: list[str], payload: dict) -> tuple[dict, dict]:
@@ -135,13 +142,23 @@ def update(client: Client, symbols: list[str]) -> dict[str, str]:
 
 def main() -> None:
     wanted = series_symbols(load_config())
-    target = last_complete_day(datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    target = last_complete_day(now)
     history = read_json(HISTORY, {})
-    symbols = [s for s in wanted if s not in history or max(read_series(s), default=date.min) < target]
+    # {symbol: day} for closes read soon after New York closed. They are read once more when the day is final.
+    early = read_json(EARLY, {})
+    newest = {s: max(read_series(s), default=date.min) for s in wanted}
+    recheck = {s for s, day in early.items() if is_final(date.fromisoformat(day), now)}
+    symbols = [s for s in wanted if s not in history or newest[s] < target or s in recheck]
 
     failed = update(Client(os.environ["TWELVE_DATA_API_KEY"]), symbols)
     for symbol, reason in failed.items():
         print(f"{symbol}: {reason}", file=sys.stderr)
+    for symbol in set(symbols) - set(failed):
+        early.pop(symbol, None)
+        if not is_final(target, now) and max(read_series(symbol)) == target:
+            early[symbol] = target.isoformat()
+    write_json(EARLY, early)
     print(f"Prices: {len(symbols) - len(failed)} updated, {len(failed)} failed, {len(wanted) - len(symbols)} already current")
     started = sorted(read_json(HISTORY, {}).values())
     if started:
