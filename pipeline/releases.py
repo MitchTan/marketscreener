@@ -445,8 +445,12 @@ def main() -> None:
     refresh(config, store["series"], store["events"], now, print)
     store["events"] = add_scheduled(store["events"], config, store["series"], now, lambda _: None)  # series can bring a next date
     fill_actuals(store["events"], config, store["series"], now)
-    lookup.fill(store["events"], now, split_figure)
+    if config["web_lookup"]:
+        lookup.fill(store["events"], now, split_figure)
     write_json(STORE, store)
+    if not config["show_page"]:
+        print(f"Releases: page hidden, {len(store['events'])} releases and {len(store['series'])} official series kept")
+        return
     page, files = for_page(config, store, now)
     write_json(SITE_DATA / "releases.json", page)
     for name, body in files.items():

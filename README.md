@@ -75,6 +75,12 @@ The files appear in `data/prices`, which git ignores. Keep it that way, because 
 
 ## Economic releases
 
+**This page is hidden for now.** Two switches at the top of `config/releases.json` control it:
+
+- `show_page`: `true` brings the Econ tab back. While it is `false`, dates, forecasts and official figures are still
+  collected every day at no cost, because a missed forecast cannot be recovered later.
+- `web_lookup`: `true` lets Claude search the web for missing figures, which is charged to the Anthropic API key.
+
 `pipeline/releases.py` keeps dates, forecasts, actual figures and their history in `data/releases.json`, inside the
 encrypted store.
 

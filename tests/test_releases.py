@@ -114,3 +114,20 @@ def test_config_is_consistent():
         assert releases.publisher(release)
         assert release.get("calendar") is None or release["calendar"] in CONFIG["calendars"]
         assert release["source"]["from"] != "bls" or "lag" in release
+
+
+def test_the_switches_hide_the_page_and_stop_the_paid_lookup(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(releases, "STORE", tmp_path / "store.json")
+    monkeypatch.setattr(releases, "SITE_DATA", tmp_path / "site")
+    monkeypatch.setattr(releases, "SITE_HISTORY", tmp_path / "site" / "history")
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "refresh", lambda *args: None)
+    monkeypatch.setattr(releases.lookup, "fill", lambda *args: asked.append(1))
+    monkeypatch.setattr(releases, "download", lambda url: type("Feed", (), {"json": lambda self: [row()]})())
+    for on in (False, True):
+        (tmp_path / "config").mkdir(exist_ok=True)
+        (tmp_path / "config" / "releases.json").write_text(json.dumps({"show_page": on, "web_lookup": on, "releases": [], "calendars": {}}))
+        releases.main()
+        assert json.loads((tmp_path / "store.json").read_text())["events"]  # collected either way
+        assert (tmp_path / "site" / "releases.json").exists() == on and len(asked) == on

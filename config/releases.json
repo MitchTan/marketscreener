@@ -1,4 +1,6 @@
 {
+ "show_page": false,
+ "web_lookup": false,
  "releases": [
   {"id": "us-cpi-mm", "country": "US", "topic": "Inflation", "name": "CPI m/m", "feed": ["CPI m/m"], "source": {"from": "bls", "series": "CUSR0000SA0"}, "how": "change%", "unit": "%", "decimals": 1, "lag": 1, "calendar": "us-cpi"},
   {"id": "us-cpi-yy", "country": "US", "topic": "Inflation", "name": "CPI y/y", "feed": ["CPI y/y"], "source": {"from": "bls", "series": "CUUR0000SA0"}, "how": "year%", "unit": "%", "decimals": 1, "lag": 1, "calendar": "us-cpi"},

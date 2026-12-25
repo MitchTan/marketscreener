@@ -500,7 +500,8 @@ const earlierForecast = (event) => event.log.map(([, value]) => value).findLast(
 
 function renderReleases() {
   const pick = state.release;
-  if (!releases) return $("releases").replaceChildren(el("p", { class: "notice" }, "Economic releases will appear after the next update."));
+  $("tab-releases").hidden = !releases; // the page can be switched off in config/releases.json
+  if (!releases) return state.view === "releases" && show("markets");
   const now = Date.now(), ahead = pick.side === "ahead";
   const inTime = releases.events.filter((event) => {
     const days = (new Date(event.at) - now) / 864e5 * (ahead ? 1 : -1);
