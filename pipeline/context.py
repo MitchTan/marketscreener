@@ -22,7 +22,30 @@ def _cell(move: dict) -> str:
     return pct if move["sd"] is None else f"{pct} ({move['sd']:+.1f}sd)"
 
 
-def market_context(screen: dict, headlines: list[dict]) -> str:
+VOLUME_WORDS = {"backed": "heavy volume", "thin": "light volume", "busy": "heavy volume, little price move"}
+
+
+def macro_lines(macro: dict | None) -> list[str]:
+    """Yields, rate expectations and stretched futures positions, in a few lines."""
+    lines, macro = [], macro or {}
+    if curve := macro.get("curve"):
+        lines += ["", f"## US yields on {curve['date']}: level, then change in bp over 1W and 4W"]
+        for row in curve["rows"]:
+            if row["id"] in ("2Y", "10Y", "30Y", "2s10s", "real10", "breakeven"):
+                week, month = (("n/a" if c is None else f"{c:+.0f}bp") for c in (row["changes"][0], row["changes"][-1]))
+                lines.append(f"{row['name']} | {row['now']}{row['unit']} | {week} | {month}")
+    if path := macro.get("path"):
+        first = path["windows"][0]
+        lines += ["", f"Fed target range {path['target'][0]:.2f}-{path['target'][1]:.2f}%. For the three months from {first['start']}, options imply an "
+                  f"average rate of {first['mean']:.2f}%, with a {first['hike']:.0f}% chance of being above today's range and {first['cut']:.0f}% below it."]
+    if positions := macro.get("positions"):
+        rows = [f"{c['name']}: {c['extreme'].lower()}" for g in positions["groups"] for c in g["contracts"] if c["extreme"]]
+        if rows:
+            lines += ["", f"Futures positions of hedge funds on {positions['date']}, extremes against three years: {'; '.join(rows)}"]
+    return lines
+
+
+def market_context(screen: dict, headlines: list[dict], macro: dict | None = None) -> str:
     lines = [f"As of the close of {screen['as_of']}", "", "symbol | name | 1D | 1W | 1M"]
     rows = [asset for group in screen["groups"] for asset in group["assets"]]
     if sum("stale_from" in asset for asset in rows) > len(rows) / 2:
@@ -32,7 +55,9 @@ def market_context(screen: dict, headlines: list[dict]) -> str:
         for asset in group["assets"]:
             cells = " | ".join(_cell(asset["moves"][h]) for h in ("1d", "1w", "1m"))
             stale = " | stale price" if asset.get("stale_from") else ""
-            lines.append(f"{asset['symbol']} | {asset['name']} | {cells}{stale}")
+            words = "" if stale else VOLUME_WORDS.get(asset.get("volume", {}).get("signal"), "")
+            lines.append(f"{asset['symbol']} | {asset['name']} | {cells}{stale}{words and ' | ' + words}")
+    lines += macro_lines(macro)
     lines += ["", "<headlines>"]
     lines += [
         f"[{i}] ({h['symbol']}, {h['source']}, {h['time'][:10]}) {h['title']}"

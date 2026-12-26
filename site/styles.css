@@ -185,3 +185,46 @@ body:has(dialog[open]) { overflow: hidden; }
 #unlock input { font: inherit; font-size: 16px; min-height: 44px; padding: 0 12px; color: var(--ink); background: var(--raised); border: 1px solid var(--muted); border-radius: 8px; }
 .primary { min-height: 44px; border-radius: 8px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .primary:disabled { opacity: .6; }
+
+/* Econ, positioning and volume */
+.macro .c-odds { width: auto; text-align: left; }
+.macro th:nth-child(n+2):not(.c-odds) { width: 52px; }
+.yields thead th:first-child { width: auto; }
+.macro.yields .c-now:not(.c-odds) { width: 50px; }
+.yields tbody td, .yields tbody th { height: 44px; }
+.yields tbody th button { min-height: 42px; }
+.path thead th:first-child { width: 92px; }
+.macro.path th:nth-child(3):not(.c-odds) { width: 74px; }
+.data thead th:first-child { width: auto; }
+.data thead th:nth-child(n+2):not(.c-odds) { width: 60px; }
+.cot thead th:first-child { width: 104px; }
+.cot thead .c-week { width: 92px !important; }
+.volume thead th:first-child { width: 92px; }
+.macro .latest { font-size: 15px; }
+.curve svg { height: 200px; }
+.chart .now { stroke-width: 2.5; }
+.chart .then { stroke: rgb(var(--far)); stroke-width: 2; }
+.chart .faint { stroke: var(--muted); stroke-width: 1; opacity: .35; }
+.chart .other { stroke: rgb(var(--far)); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 13px; }
+.keys span { display: flex; align-items: center; gap: 6px; }
+.keys i { width: 12px; height: 12px; border-radius: 3px; }
+.keys .solid, .keys .dashed { height: 0; width: 18px; border-radius: 0; border-top: 2px solid var(--ink); }
+.keys .dashed { border-top: 2px dashed rgb(var(--far)); }
+.odds { display: flex; gap: 2px; height: 12px; margin-right: 8px; }
+.odds i { flex: 0 1 0; min-width: 2px; border-radius: 2px; }
+i.cut { background: rgb(var(--cold)); }
+i.hold { background: var(--line); }
+i.hike { background: rgb(var(--hot)); }
+.odds-text { display: flex; justify-content: space-between; margin-right: 8px; font-size: 12px; color: var(--muted); }
+.rank { position: relative; height: 6px; margin: 0 14px 0 8px; border-radius: 3px; background: var(--line); }
+.rank i { position: absolute; top: -4px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; border: 2px solid var(--bg); background: var(--ink); }
+.rank i.cut { background: rgb(var(--cold)); }
+.rank i.hike { background: rgb(var(--hot)); }
+.spark .rose, .chart .rose { fill: rgb(var(--up) / .75); }
+.spark .fell, .chart .fell { fill: rgb(var(--down) / .75); }
+.notice p + p { margin-top: 4px; }
+@media (min-width: 600px) {
+  .macro th:nth-child(n+2):not(.c-odds) { width: 80px; }
+  .path thead th:first-child, .cot thead th:first-child, .volume thead th:first-child { width: 170px; }
+}

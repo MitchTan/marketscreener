@@ -299,7 +299,7 @@ def test_early_closes_are_read_once_more_when_the_day_is_final(monkeypatch, tmp_
         def now(cls, tz=None):
             return clock[0]
 
-    def update(client, symbols):
+    def update(client, symbols, days):
         calls.append(list(symbols))
         for symbol in symbols:
             prices.write_series(symbol, {date(2026, 12, 23): 1.0})

@@ -16,6 +16,7 @@ import requests
 
 from .common import EARLY, HISTORY, USER_AGENT, load_config, price_file, read_json, series_symbols, write_json
 from .days import last_us_session
+from .volume import BACKFILL_DAYS, read_volumes, write_volumes
 
 URL = "https://api.twelvedata.com/time_series"
 # The free plan allows 8 symbols a minute and 800 a day.
@@ -60,11 +61,24 @@ def parse(symbols: list[str], payload: dict) -> tuple[dict, dict]:
     return good, errors
 
 
+def parse_volumes(symbols: list[str], payload: dict) -> dict[str, dict[date, int]]:
+    """{symbol: {date: volume}} from the same response. Currencies have none."""
+    results = {symbols[0]: payload} if len(symbols) == 1 else payload
+    out = {}
+    for symbol in symbols:
+        rows = (results.get(symbol) or {}).get("values") or []
+        found = {date.fromisoformat(row["datetime"][:10]): int(float(row["volume"])) for row in rows if row.get("volume")}
+        if any(found.values()):
+            out[symbol] = found
+    return out
+
+
 class Client:
     def __init__(self, key: str):
         self.session = requests.Session()
         self.session.headers.update({"Authorization": f"apikey {key}", "User-Agent": USER_AGENT})
         self.used = False
+        self.volumes = {}  # {symbol: {date: volume}}, filled by every download
 
     def fetch(self, symbols: list[str], days: int | None = None) -> tuple[dict, dict]:
         """Download the last `days`, or all history, for up to BATCH symbols.
@@ -82,7 +96,10 @@ class Client:
             self.used = True
             try:
                 response = self.session.get(URL, timeout=120, params=params)
-                good, errors = parse(symbols, response.json())
+                payload = response.json()
+                good, errors = parse(symbols, payload)
+                for symbol, found in parse_volumes(symbols, payload).items():
+                    self.volumes[symbol] = {day: volume for day, volume in found.items() if day <= cutoff}
                 return {s: {d: c for d, c in v.items() if d <= cutoff} for s, v in good.items()}, errors
             except (requests.RequestException, ValueError, KeyError, RuntimeError) as exc:
                 error = exc
@@ -116,13 +133,13 @@ def batches(items: list[str]):
     return (items[i:i + BATCH] for i in range(0, len(items), BATCH))
 
 
-def update(client: Client, symbols: list[str]) -> dict[str, str]:
+def update(client: Client, symbols: list[str], days: int = RECENT_DAYS) -> dict[str, str]:
     """Bring every symbol up to date. Returns the ones that failed, with the reason."""
     failed = {}
     history = read_json(HISTORY, {})  # {symbol: first date of its full download}
     full = [symbol for symbol in symbols if symbol not in history or not read_series(symbol)]
     for batch in batches([symbol for symbol in symbols if symbol not in full]):
-        good, errors = client.fetch(batch, RECENT_DAYS)
+        good, errors = client.fetch(batch, days)
         failed |= errors
         for symbol, recent in good.items():
             old = read_series(symbol)
@@ -151,9 +168,16 @@ def main() -> None:
     newest = {s: max(read_series(s), default=date.min) for s in wanted}
     due = {s: target if "/" in s else last_us_session(target) for s in wanted}  # currencies trade on US holidays
     recheck = {s for s, day in early.items() if is_final(date.fromisoformat(day), now)}
-    symbols = [s for s in wanted if s not in history or newest[s] < due[s] or s in recheck]
+    no_volume = {s for s in wanted if "/" not in s and not read_volumes(s)}
+    symbols = [s for s in wanted if s not in history or newest[s] < due[s] or s in recheck or s in no_volume]
 
-    failed = update(Client(os.environ["TWELVE_DATA_API_KEY"]), symbols)
+    client = Client(os.environ["TWELVE_DATA_API_KEY"])
+    failed = update(client, symbols, BACKFILL_DAYS if no_volume else RECENT_DAYS)
+    first = date.today() - timedelta(days=BACKFILL_DAYS)
+    for symbol, found in client.volumes.items():
+        kept = {day: volume for day, volume in {**read_volumes(symbol), **found}.items() if day >= first}
+        if kept:
+            write_volumes(symbol, kept)
     for symbol, reason in failed.items():
         print(f"{symbol}: {reason}", file=sys.stderr)
     for symbol in set(symbols) - set(failed):
@@ -162,6 +186,7 @@ def main() -> None:
             early[symbol] = target.isoformat()
     write_json(EARLY, early)
     print(f"Prices: {len(symbols) - len(failed)} updated, {len(failed)} failed, {len(wanted) - len(symbols)} already current")
+    print(f"Volume: {sum(bool(read_volumes(s)) for s in wanted)} of {sum('/' not in s for s in wanted)} funds stored")
     started = sorted(read_json(HISTORY, {}).values())
     if started:
         print(f"History: {len(started)} series, half of them start by {started[len(started) // 2]}, the shortest {started[-1]}")

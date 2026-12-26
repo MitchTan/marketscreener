@@ -58,7 +58,8 @@ def open_store(blob: bytes, passphrase: str, old: str) -> bytes:
 
 
 def stored_files() -> list[Path]:
-    return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json"), *(ROOT / "data").glob("history.json"), *(ROOT / "data").glob("early.json"), *(ROOT / "data").glob("releases.json")])
+    return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json"), *(ROOT / "data").glob("history.json"), *(ROOT / "data").glob("early.json"), *(ROOT / "data").glob("releases.json"),
+                   *(ROOT / "data/volumes").glob("*.csv"), *(ROOT / "data").glob("macro.json")])
 
 
 def main() -> None:
@@ -68,7 +69,7 @@ def main() -> None:
     command = sys.argv[1]
     if command == "publish":
         salt = os.urandom(16)
-        bundle = {name: read_json(SITE_DATA / f"{name}.json") for name in ("screener", "news", "summary", "releases")}
+        bundle = {name: read_json(SITE_DATA / f"{name}.json") for name in ("screener", "news", "summary", "releases", "macro")}
         (SITE_DATA / "bundle.enc").write_bytes(encrypt(json.dumps(bundle).encode(), passphrase, salt))
         for name in bundle:
             (SITE_DATA / f"{name}.json").unlink(missing_ok=True)

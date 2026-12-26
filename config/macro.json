@@ -1,0 +1,19 @@
+{
+ "tenors": [["1M", "BC_1MONTH"], ["3M", "BC_3MONTH"], ["6M", "BC_6MONTH"], ["1Y", "BC_1YEAR"], ["2Y", "BC_2YEAR"], ["3Y", "BC_3YEAR"], ["5Y", "BC_5YEAR"], ["7Y", "BC_7YEAR"], ["10Y", "BC_10YEAR"], ["20Y", "BC_20YEAR"], ["30Y", "BC_30YEAR"]],
+ "indicators": [
+  {"id": "cpi-yy", "name": "CPI", "how": "yy", "series": "CPI Inflation", "release": "us-cpi-yy"},
+  {"id": "core-cpi-yy", "name": "Core CPI", "how": "yy", "series": "Core CPI Inflation", "release": "us-core-cpi-yy"},
+  {"id": "pce-yy", "name": "PCE", "how": "yy", "series": "PCE Inflation", "release": "us-core-pce-mm", "date_only": true},
+  {"id": "core-pce-yy", "name": "Core PCE", "how": "yy", "series": "Core PCE Inflation", "release": "us-core-pce-mm", "date_only": true},
+  {"id": "cpi-mm", "name": "CPI", "how": "mm", "series": "CPI Inflation", "release": "us-cpi-mm"},
+  {"id": "core-cpi-mm", "name": "Core CPI", "how": "mm", "series": "Core CPI Inflation", "release": "us-core-cpi-mm"},
+  {"id": "pce-mm", "name": "PCE", "how": "mm", "series": "PCE Inflation", "release": "us-core-pce-mm", "date_only": true},
+  {"id": "core-pce-mm", "name": "Core PCE", "how": "mm", "series": "Core PCE Inflation", "release": "us-core-pce-mm"}
+ ],
+ "futures": [
+  {"group": "Equities", "table": "financial", "contracts": [["13874A", "S&P 500", "SPY"], ["209742", "Nasdaq 100", ""], ["239742", "Russell 2000", ""], ["244042", "Emerging markets", ""], ["244041", "Developed ex-US", ""], ["1170E1", "VIX", ""]]},
+  {"group": "Treasuries", "table": "financial", "contracts": [["042601", "2-year", "SHY"], ["044601", "5-year", "IEI"], ["043602", "10-year", "IEF"], ["020601", "Long bond", "TLT"]]},
+  {"group": "Currencies vs USD", "table": "financial", "contracts": [["099741", "Euro", "EURSGD"], ["097741", "Japanese yen", "JPYSGD"], ["096742", "British pound", "GBPSGD"], ["092741", "Swiss franc", "CHFSGD"], ["232741", "Australian dollar", "AUDSGD"], ["112741", "New Zealand dollar", "NZDSGD"], ["090741", "Canadian dollar", "CADSGD"]]},
+  {"group": "Commodities", "table": "commodity", "contracts": [["088691", "Gold", "GLD"], ["084691", "Silver", "SLV"], ["085692", "Copper", "CPER"], ["076651", "Platinum", "PPLT"], ["075651", "Palladium", "PALL"], ["067651", "WTI crude oil", "USO"], ["023651", "US natural gas", "UNG"], ["002602", "Corn", "CORN"], ["001602", "Wheat", "WEAT"], ["005602", "Soybeans", "SOYB"]]}
+ ]
+}

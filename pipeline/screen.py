@@ -14,6 +14,7 @@ from .correlation import MEASURES, correlations, sampled
 from .days import us_open, weekdays
 from .prices import last_complete_day, read_series
 from .spread import cyclicals, dispersion
+from .volume import add_volume
 
 HORIZONS = {"1d": 1, "1w": 5, "1m": 22}  # in weekdays
 SD_WINDOW = 522  # two years of weekdays
@@ -213,6 +214,7 @@ def main() -> None:
     config = load_config()
     series = {symbol: read_series(symbol) for symbol in series_symbols(config)}
     screen = build(config, series, last_complete_day(datetime.now(timezone.utc)))
+    add_volume(screen, series)
     insights = screen["insights"]
     figures = [item[m] for item in insights["correlations"] for m in MEASURES]
     figures += insights["dispersion"] + insights["cyclicals"]
@@ -222,6 +224,9 @@ def main() -> None:
         write_json(SITE_HISTORY / f"{name}.json", content)
     write_json(SITE_DATA / "screener.json", screen)
     report(series, screen)
+    if "volume" in screen:
+        signals = [a["volume"]["signal"] for g in screen["groups"] for a in g["assets"] if "volume" in a]
+        print(f"Volume: {len(signals)} funds on {screen['volume']['date']}, {sum(map(bool, signals))} with a signal")
     print(f"Screener: as of {screen['as_of']}")
 
 

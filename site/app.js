@@ -2,7 +2,7 @@
 
 const HORIZONS = [["1d", "1D", "1 day"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"]];
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["markets", "briefing", "insights", "news", "releases"];
+const VIEWS = ["markets", "briefing", "insights", "news", "econ", "releases"];
 const WITH_CHIPS = ["markets", "insights", "news", "releases"];
 const BIG_MOVE = 1.5; // standard deviations
 const MEASURES = [["daily", "1-month correlation of daily moves", "1M daily"], ["weekly", "2-month correlation of weekly moves", "2M weekly"]];
@@ -16,7 +16,7 @@ const INSIGHT_RANGES = ["1Y", "3Y", "5Y", "10Y"];
 const WEEKLY = 5; // the small Insights charts hold one point for every 5 days
 const state = { view: "markets", range: "Full", insightRange: "3Y", group: "all", sort: null, descending: true, bigOnly: false,
   release: { side: "ahead", country: "all", topic: "all", keyOnly: true, all: false, range: "5Y" } };
-let screen, news, summary, releases, bySymbol;
+let screen, news, summary, releases, macro, bySymbol;
 
 /* Build an element. Text always goes in as text, never as HTML. */
 function el(tag, props = {}, ...children) {
@@ -183,7 +183,7 @@ function marketGroup(group) {
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Asset"), el("th", { scope: "col", class: "c-chart", style: "text-align:left" }, "1Y"), heads)),
       el("tbody", {}, rows.map((asset) => el("tr", { onclick: () => openSheet(asset.symbol) },
         el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, asset.label ?? asset.name,
-          el("small", {}, asset.symbol, asset.stale_from && ` ${day(asset.stale_from).replace(/ /g, "\u00a0")}`))),
+          el("small", {}, asset.symbol, volumeNote(asset) && ` ${volumeNote(asset)}`, asset.stale_from && ` ${day(asset.stale_from).replace(/ /g, "\u00a0")}`))),
         el("td", {}, sparkline(asset.chart, trend(asset.chart)), miniAxis(screen.dates, true)),
         HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)),
         moveCell(asset.peak, 1, PEAK_SCALE), rsiCell(asset.rsi))))));
@@ -278,11 +278,11 @@ function dateTicks(dates) {
   return ticks.filter((_, k) => k % every === Math.floor(every / 2))
     .map((i) => [i, n > 700 ? dates[i].slice(0, 4) : day(dates[i], options)]);
 }
-/* options: name, tone, format, text (shown until you touch the chart), and for correlations mean. */
-function bigChart(values, dates, { name, tone, format, text, mean, zero, from, every, look = "" }) {
+/* options: name, tone, format, text (shown until you touch the chart), for correlations mean, and other for a second, dashed line. */
+function bigChart(values, dates, { name, tone, format, text, mean, zero, from, every, other, look = "" }) {
   const width = Math.min(document.documentElement.clientWidth, 720) - 24, height = 170;
   const signedChart = zero || mean !== undefined, meanLine = mean !== undefined;
-  const { low, high, span } = range(signedChart ? [...values, 0, mean ?? 0] : values);
+  const { low, high, span } = range(signedChart ? [...values, 0, mean ?? 0] : [...values, ...(other ?? [])]);
   const right = 56, top = 12, bottom = 24;
   const x = (i) => 4 + (i / Math.max(values.length - 1, 1)) * (width - right - 4);
   const y = (v) => top + (1 - (v - low) / span) * (height - top - bottom);
@@ -310,6 +310,7 @@ function bigChart(values, dates, { name, tone, format, text, mean, zero, from, e
     if (x(i) > 20 && x(i) < width - right - 12) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, words));
   }
   node.append(svg("path", { class: `line ${tone} ${signedChart && values.length > 600 ? "dense" : ""}`, d: linePath(values, x, y) }));
+  if (other) node.append(svg("path", { class: "line other", d: linePath(other, x, y) }));
   if (signedChart) node.append(across(0, "zero"));
   if (meanLine) node.append(across(mean, "mean"));
   node.append(cross, dot);
@@ -322,7 +323,7 @@ function bigChart(values, dates, { name, tone, format, text, mean, zero, from, e
     for (const key of ["x1", "x2"]) cross.setAttribute(key, x(i));
     dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(values[i]));
     cross.setAttribute("visibility", "visible"); dot.setAttribute("visibility", "visible");
-    readout.textContent = `${every ? periodName(dates[i], every) : day(dates[i], { year: "numeric" })}: ${format(values[i])}`;
+    readout.textContent = `${every ? periodName(dates[i], every) : day(dates[i], { year: "numeric" })}: ${format(values[i])}${typeof other?.[i] === "number" ? `, expected ${format(other[i])}` : ""}`;
   };
   node.addEventListener("pointerdown", track);
   node.addEventListener("pointermove", track);
@@ -381,6 +382,7 @@ function openSheet(symbol) {
         el("th", { scope: "row" }, name), el("td", {}, day(high.date, { year: "2-digit" })), el("td", {}, pct(high.pct)), el("td", {}, sd(high.sd)))))),
     el("p", { class: "rsi-line" }, "14-day RSI ", el("strong", {}, asset.rsi === null ? "n/a" : asset.rsi.toFixed(1)),
       rsiZone(asset.rsi) && `, ${rsiZone(asset.rsi)[3]}`),
+    volumeSection(asset),
     mover && [el("h3", {}, "AI note"), el("p", {}, mover.note), mover.sources.length > 0 && stories(mover.sources)],
     el("h3", {}, "Headlines"),
     items.length ? stories(items) : el("p", { class: "muted" }, "No recent headlines.")));
@@ -422,7 +424,11 @@ function insightTable(columns, items, cells) {
 function renderInsights() {
   const data = screen.insights;
   if (!data) return $("insights").replaceChildren(el("p", { class: "notice" }, "Insights will appear after the next update."));
+  const chooser = insightSwitch();
+  if (view.insight === "positions") return $("insights").replaceChildren(...[chooser, ...positionsView(macro.positions)].filter(Boolean));
+  if (view.insight === "volume") return $("insights").replaceChildren(...[chooser, ...volumeView()].filter(Boolean));
   $("insights").replaceChildren(
+    chooser,
     el("div", { class: "group" }, el("h2", {}, "Rolling correlation"),
       el("p", {}, "How closely assets move together, from \u22121 (opposite) to 1 (in step). \u201cVs mean\u201d is how far the latest value is from its two-year mean. Charts are green above zero and red below, with the mean dashed.")),
     ...MEASURES.map(([id, title]) => el("div", { class: "group" }, el("h3", {}, title),
@@ -584,13 +590,13 @@ function openRelease(event) {
   sheet.scrollTop = 0;
 }
 
-function show(view) {
-  state.view = view;
-  for (const name of VIEWS) {
-    $(name).hidden = name !== view;
-    $("tab-" + name).setAttribute("aria-selected", name === view);
+function show(name) {
+  state.view = name;
+  for (const id of VIEWS) {
+    $(id).hidden = id !== name;
+    $("tab-" + id).setAttribute("aria-selected", id === name);
   }
-  $("chips").hidden = !WITH_CHIPS.includes(view);
+  $("chips").hidden = !WITH_CHIPS.includes(name);
   if (screen) renderChips();
   scrollTo(0, 0);
 }
@@ -604,6 +610,7 @@ function renderChips() {
     return;
   }
   if (state.view === "insights") {
+    $("chips").hidden = view.insight !== "links"; // only those charts share a period
     $("chips").setAttribute("aria-label", "Chart period");
     $("chips").replaceChildren(...INSIGHT_RANGES.map((id) => chip(id, state.insightRange === id, () => { state.insightRange = id; renderChips(); renderInsights(); })));
     return;
@@ -734,6 +741,7 @@ function render(data) {
   news = data.news ?? { assets: {} };
   summary = data.summary ?? null;
   releases = data.releases ?? null;
+  macro = data.macro ?? null;
   bySymbol = Object.fromEntries(screen.groups.flatMap((group) => group.assets).map((asset) => [asset.symbol, asset]));
   $("asof").textContent = `Close of ${day(screen.as_of, { weekday: "short" })}`;
   if (Date.now() - new Date(screen.as_of) > 5 * 864e5) {
@@ -741,7 +749,7 @@ function render(data) {
     $("notice").hidden = false;
   }
   if (data.banner) { $("notice").textContent = data.banner; $("notice").hidden = false; }
-  renderChips(); renderMarkets(); renderBriefing(); renderInsights(); renderNews(); renderReleases();
+  renderMarkets(); renderBriefing(); renderInsights(); renderNews(); renderEcon(); renderReleases(); renderChips();
 }
 
 for (const name of VIEWS) $("tab-" + name).addEventListener("click", () => show(name));

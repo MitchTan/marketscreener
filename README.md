@@ -26,6 +26,11 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
   days. The chart shows how many SDs that is above or below its mean of the previous two years.
 - **Cyclicals vs defensives.** The average one-day return of the cyclical side less that of the defensive side, smoothed
   over 10 days and divided by its SD of the previous two years. The sides are listed in `config/assets.json`.
+- **Volume.** Each fund's latest volume as a multiple of its median over the previous three months. A move of at least 1 SD
+  counts as backed at 1.5 times or more, and as thin at 0.7 times or less. Heavy volume with a move under 0.5 SD is listed
+  too. On a quiet day, such as an early close, funds are compared with the typical fund that day. Currencies have no volume.
+- **Futures positioning.** Longs less shorts as a share of all open contracts, for leveraged funds in financial futures and
+  managed money in commodities. The bar ranks it within the last three years, and the top or bottom tenth is flagged.
 - **FX.** SGD per unit of foreign currency, built from each currency's US dollar rate. Up means a weaker SGD.
 
 ## How it works
@@ -35,6 +40,7 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | Prices | `python -m pipeline.prices` | `data/prices/*.csv`, about 20 years at first, then only recent days |
 | Screen | `python -m pipeline.screen` | `site/data/screener.json`, and one long series per asset in `site/data/history` |
 | News | `python -m pipeline.news` | `site/data/news.json` |
+| Econ | `python -m pipeline.macro` | `data/macro.json`, `site/data/macro.json` and one history file per line |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
 | Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |
 
@@ -76,11 +82,28 @@ The files appear in `data/prices`, which git ignores. Keep it that way, because 
    everything with the new one. Nothing is downloaded again.
 4. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
 
+## Econ tab and futures positioning
+
+`pipeline/macro.py` reads four free sources that need no key. If one fails, its stored figures stay up with their own date.
+The maturities, inflation measures and futures contracts are listed in `config/macro.json`.
+
+| Shown | Source | Updated |
+|---|---|---|
+| Yields | US Treasury par yield curves, nominal and real | each US business day |
+| Rate expectations | Atlanta Fed Market Probability Tracker, from CME options on three-month SOFR | each US business day |
+| Inflation, reported and expected | Cleveland Fed inflation nowcasting | each US business day |
+| Futures positions | CFTC Commitments of Traders | weekly |
+
+- **Expected inflation figures are a model's**, the Cleveland Fed's last estimate before each release. Economists' forecasts
+  appear in the week of a release, from the feed described below. Unemployment comes from the BLS and has only those.
+- **Rate expectations** cover the average rate over a quarter, not a single Fed meeting.
+- The Atlanta Fed and Cleveland Fed data are for personal, noncommercial use.
+
 ## Economic releases
 
 **This page is hidden for now.** Two switches at the top of `config/releases.json` control it:
 
-- `show_page`: `true` brings the Econ tab back. While it is `false`, dates, forecasts and official figures are still
+- `show_page`: `true` brings back this list of releases, as a tab named Releases. While it is `false`, dates, forecasts and official figures are still
   collected every day at no cost, because a missed forecast cannot be recovered later.
 - `web_lookup`: `true` lets Claude search the web for missing figures, which is charged to the Anthropic API key.
 
@@ -132,7 +155,7 @@ same text, but it needs a small server function to hold the API key. Never put t
 pip install -r requirements-dev.txt
 python -m pytest
 export TWELVE_DATA_API_KEY=... PAGE_PASSPHRASE=...
-python -m pipeline.prices && python -m pipeline.screen && python -m pipeline.news && python -m pipeline.summary
+python -m pipeline.prices && python -m pipeline.screen && python -m pipeline.news && python -m pipeline.macro && python -m pipeline.summary
 python -m pipeline.vault publish
 python -m http.server -d site
 ```

@@ -1,4 +1,4 @@
-"""Step 4: write the day's briefing once and store it.
+"""Step 6: write the day's briefing once and store it.
 
 With ANTHROPIC_API_KEY set, Claude writes it. Without a key, or if the call
 fails, a plain list of the biggest moves is published instead. A stored Claude
@@ -32,7 +32,9 @@ Write:
 1 or 2 sentence note on the likely reason.
 
 Rules:
-- Take every number from the table. Do not bring in prices, events or dates from memory.
+- After the table come US yields, rate expectations and futures positions. Use them when they help explain the \
+day, and give their own date when it differs from the table's. Heavy or light volume says how much activity was behind a move.
+- Take every number from the data given. Do not bring in prices, events or dates from memory.
 - Give a reason only when a headline supports it, and list those headline numbers in source_ids. \
 If none does, say that no clear driver appears in the headlines and leave source_ids empty.
 - For FX, quotes are SGD per unit of foreign currency, so a rise means that currency gained on SGD.
@@ -65,7 +67,7 @@ def ranked(screen: dict) -> list[dict]:
     return sorted(rows, key=lambda a: -abs(a["moves"]["1d"]["sd"]))
 
 
-def ask_claude(screen: dict, headlines: list[dict]) -> dict:
+def ask_claude(screen: dict, headlines: list[dict], macro: dict | None) -> dict:
     response = anthropic.Anthropic().beta.messages.parse(
         model=MODEL,
         max_tokens=16000,
@@ -73,7 +75,7 @@ def ask_claude(screen: dict, headlines: list[dict]) -> dict:
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
         system=SYSTEM,
-        messages=[{"role": "user", "content": market_context(screen, headlines)}],
+        messages=[{"role": "user", "content": market_context(screen, headlines, macro)}],
         output_format=Briefing,
     )
     if response.stop_reason != "end_turn" or response.parsed_output is None:
@@ -131,7 +133,7 @@ def main() -> None:
         briefing = None
         if os.environ.get("ANTHROPIC_API_KEY"):
             try:
-                briefing = ask_claude(screen, number_headlines(screen, news))
+                briefing = ask_claude(screen, number_headlines(screen, news), read_json(SITE_DATA / "macro.json"))
             except (anthropic.APIError, ValidationError, ValueError, RuntimeError) as exc:
                 print(f"Claude briefing failed, using the plain one: {exc}", file=sys.stderr)
         briefing = (briefing or plain_briefing(screen)) | {
