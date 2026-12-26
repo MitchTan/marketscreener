@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .common import EARLY, HISTORY, USER_AGENT, load_config, price_file, read_json, series_symbols, write_json
+from .days import last_us_session
 
 URL = "https://api.twelvedata.com/time_series"
 # The free plan allows 8 symbols a minute and 800 a day.
@@ -28,7 +29,7 @@ RESTATED = 0.02
 
 
 def last_complete_day(now: datetime) -> date:
-    """The latest weekday whose US session is over, allowing an hour after the 4pm New York close."""
+    """The latest weekday that has ended, counted from an hour after the usual 4pm New York close."""
     local = now.astimezone(ZoneInfo("America/New_York"))
     day = local.date() if local.hour >= 17 else local.date() - timedelta(days=1)
     return day - timedelta(days=max(day.weekday() - 4, 0))
@@ -148,8 +149,9 @@ def main() -> None:
     # {symbol: day} for closes read soon after New York closed. They are read once more when the day is final.
     early = read_json(EARLY, {})
     newest = {s: max(read_series(s), default=date.min) for s in wanted}
+    due = {s: target if "/" in s else last_us_session(target) for s in wanted}  # currencies trade on US holidays
     recheck = {s for s, day in early.items() if is_final(date.fromisoformat(day), now)}
-    symbols = [s for s in wanted if s not in history or newest[s] < target or s in recheck]
+    symbols = [s for s in wanted if s not in history or newest[s] < due[s] or s in recheck]
 
     failed = update(Client(os.environ["TWELVE_DATA_API_KEY"]), symbols)
     for symbol, reason in failed.items():

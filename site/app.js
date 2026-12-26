@@ -10,6 +10,7 @@ const RANGES = {
   "1M": [21, "1 month"], "3M": [63, "3 months"], "6M": [126, "6 months"], "1Y": [252, "1 year"],
   "3Y": [756, "3 years"], "5Y": [1260, "5 years"], "10Y": [2520, "10 years"], Full: [Infinity, ""],
 };
+const WEEKDAY = 252 / 261; // prices are kept for every weekday, and the ranges above count trading days
 const PRICE_RANGES = ["1M", "3M", "6M", "1Y", "5Y", "Full"];
 const INSIGHT_RANGES = ["1Y", "3Y", "5Y", "10Y"];
 const WEEKLY = 5; // the small Insights charts hold one point for every 5 days
@@ -182,7 +183,7 @@ function marketGroup(group) {
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Asset"), el("th", { scope: "col", class: "c-chart", style: "text-align:left" }, "1Y"), heads)),
       el("tbody", {}, rows.map((asset) => el("tr", { onclick: () => openSheet(asset.symbol) },
         el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, asset.label ?? asset.name,
-          el("small", {}, asset.symbol + (asset.stale_from ? ` · ${day(asset.stale_from)}` : "")))),
+          el("small", {}, asset.symbol, asset.stale_from && ` ${day(asset.stale_from).replace(/ /g, "\u00a0")}`))),
         el("td", {}, sparkline(asset.chart, trend(asset.chart)), miniAxis(screen.dates, true)),
         HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)),
         moveCell(asset.peak, 1, PEAK_SCALE), rsiCell(asset.rsi))))));
@@ -366,7 +367,7 @@ function openSheet(symbol) {
         name: asset.name, tone, format: price, from: values.find((v) => v !== null),
         text: `${words && dates.length < data.dates.length ? words[0].toUpperCase() + words.slice(1) : `Since ${day(dates[0], { day: undefined, year: "numeric" })}`}: ${pct((values.at(-1) / values.find((v) => v !== null) - 1) * 100)}`,
       });
-    }),
+    }, { step: WEEKDAY, fullStep: WEEKDAY }),
     el("table", { class: "stats" },
       el("thead", {}, el("tr", {}, ["Period", "Move", "In SD", "1 SD is"].map((text) => el("th", { scope: "col" }, text)))),
       el("tbody", {}, HORIZONS.map(([id, , long]) => {

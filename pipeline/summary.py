@@ -37,6 +37,8 @@ Rules:
 If none does, say that no clear driver appears in the headlines and leave source_ids empty.
 - For FX, quotes are SGD per unit of foreign currency, so a rise means that currency gained on SGD.
 - For bond funds, a rise means yields fell.
+- "stale price" means that the asset did not trade that day, so its 1-day move of zero is not news. If most prices are \
+stale, say which markets were closed only if a headline or the note at the top says so, and lead with what did move and the news.
 - Use plain sentences. Give no advice and no forecasts."""
 
 

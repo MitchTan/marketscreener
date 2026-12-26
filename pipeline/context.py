@@ -24,6 +24,9 @@ def _cell(move: dict) -> str:
 
 def market_context(screen: dict, headlines: list[dict]) -> str:
     lines = [f"As of the close of {screen['as_of']}", "", "symbol | name | 1D | 1W | 1M"]
+    rows = [asset for group in screen["groups"] for asset in group["assets"]]
+    if sum("stale_from" in asset for asset in rows) > len(rows) / 2:
+        lines.insert(1, "Most of these assets had no trading that day, for example because of a US holiday.")
     for group in screen["groups"]:
         lines.append(f"## {group['name']} [{group['id']}]: {group['note']}")
         for asset in group["assets"]:

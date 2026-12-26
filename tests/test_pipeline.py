@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipeline import correlation, news, prices, screen, spread, summary, vault
+from pipeline import correlation, days, news, prices, screen, spread, summary, vault
 from pipeline.common import assets, load_config, series_symbols
 
 
@@ -44,7 +44,7 @@ def test_fx_cross_is_built_from_usd_legs():
 
 def test_moves_compare_like_with_like():
     closes = list(walk(weekdays(700), 1).values())
-    out = screen.moves(closes)
+    out = screen.moves(closes, [True] * 700)
     for name, step in screen.HORIZONS.items():
         assert out[name]["pct"] == pytest.approx((closes[-1] / closes[-1 - step] - 1) * 100, abs=1e-3)
         assert out[name]["sd"] == pytest.approx(out[name]["pct"] / out[name]["normal"], abs=0.02)
@@ -56,18 +56,18 @@ def test_sd_ignores_moves_older_than_two_years():
     calm = [100 * 1.001 ** (i % 2) for i in range(screen.SD_WINDOW + 1)]
     wild = [100 * 1.2 ** (i % 2) for i in range(100)]
     assert len(days) == len(wild + calm)
-    assert screen.moves(wild + calm)["1d"]["normal"] < 0.2
+    assert screen.moves(wild + calm, [True] * len(days))["1d"]["normal"] < 0.2
 
 
-def test_fx_prices_on_us_holidays_are_skipped():
+def test_a_us_holiday_inside_the_history_keeps_its_fx_move():
     days = weekdays(700)
     us = walk(days, 1)
     del us[days[-2]]  # US holiday, FX still trades
     fx = {"USD/JPY": walk(days, 2, 150), "USD/SGD": walk(days, 3, 1.3)}
     out = screen.build(config(ETF, JPY), {"SPY": us, **fx})
-    assert days[-2].isoformat() not in out["dates"]
+    assert days[-2].isoformat() in out["dates"] and days[-2].isoformat() not in out["sessions"]
     cross = screen.combine(JPY, fx)
-    expected = (cross[days[-1]] / cross[days[-3]] - 1) * 100
+    expected = (cross[days[-1]] / cross[days[-2]] - 1) * 100
     assert out["groups"][0]["assets"][1]["moves"]["1d"]["pct"] == pytest.approx(expected, abs=1e-3)
 
 
@@ -317,3 +317,31 @@ def test_early_closes_are_read_once_more_when_the_day_is_final(monkeypatch, tmp_
         clock[0] = datetime(2026, 12, *now, tzinfo=timezone.utc)
         prices.main()
     assert calls == [["EUR/USD"], [], ["EUR/USD"], []]
+
+
+def test_us_holidays_follow_the_exchange_rules():
+    assert days.us_holidays(2026) == {date(2026, *d) for d in (
+        (1, 1), (1, 19), (2, 16), (4, 3), (5, 25), (6, 19), (7, 3), (9, 7), (11, 26), (12, 25))}
+    assert days.us_holidays(2027) == {date(2027, *d) for d in (
+        (1, 1), (1, 18), (2, 15), (3, 26), (5, 31), (6, 18), (7, 5), (9, 6), (11, 25), (12, 24))}
+    assert days.us_open(date(2021, 12, 31))  # the next day was a holiday on a Saturday
+    assert days.last_us_session(date(2026, 12, 27)) == date(2026, 12, 24)
+
+
+def test_a_us_holiday_is_shown_with_prices_carried_forward():
+    christmas = date(2026, 12, 25)
+    every = weekdays(700, christmas)
+    us, fx = walk(every, 1), {"USD/JPY": walk(every, 2, 150), "USD/SGD": walk(every, 3, 1.3)}
+    del us[christmas]
+    out = screen.build(config(ETF, JPY), {"SPY": us, **fx}, christmas)
+    spy, yen = out["groups"][0]["assets"]
+    assert out["as_of"] == "2026-12-25" and out["sessions"][-1] == "2026-12-24"
+    assert spy["stale_from"] == "2026-12-24" and spy["moves"]["1d"]["pct"] == 0 and "stale_from" not in yen
+    before = screen.build(config(ETF, JPY), {"SPY": us, **fx}, date(2026, 12, 24))["groups"][0]["assets"][0]
+    assert spy["rsi"] == before["rsi"] and spy["peak"] == before["peak"]
+    assert spy["moves"]["1d"]["normal"] == pytest.approx(before["moves"]["1d"]["normal"], rel=0.01)
+    # With every market closed the day still shows.
+    for values in fx.values():
+        del values[christmas]
+    out = screen.build(config(ETF, JPY), {"SPY": us, **fx}, christmas)
+    assert out["as_of"] == "2026-12-25" and all("stale_from" in a for a in out["groups"][0]["assets"])

@@ -1,7 +1,9 @@
 """Step 2: put every asset on one calendar and compute the moves.
 
-Everything is measured on US trading days, up to one shared as-of date. An
-asset with no price on that date carries its last one and is marked stale.
+The markets table covers every weekday, up to one shared as-of date, whichever
+markets were open. An asset with no price on a day carries its last one and is
+marked stale. The insights compare returns across assets, so they stay on US
+trading days, when all of them have a price.
 """
 import shutil
 import statistics
@@ -9,13 +11,14 @@ from datetime import date, datetime, timezone
 
 from .common import SITE_DATA, SITE_HISTORY, assets, legs, load_config, series_symbols, write_json
 from .correlation import MEASURES, correlations, sampled
-from .prices import read_series
+from .days import us_open, weekdays
+from .prices import last_complete_day, read_series
 from .spread import cyclicals, dispersion
 
-HORIZONS = {"1d": 1, "1w": 5, "1m": 21}  # in US trading days
-SD_WINDOW = 504  # two years of trading days
+HORIZONS = {"1d": 1, "1w": 5, "1m": 22}  # in weekdays
+SD_WINDOW = 522  # two years of weekdays
 MIN_SAMPLE = 252
-CHART_DAYS = 253  # one year of changes
+CHART_DAYS = 262  # one year of changes
 RSI_DAYS = 14
 COVERAGE = 0.9
 MAX_CARRY = 5
@@ -35,9 +38,9 @@ def combine(asset: dict, series: dict[str, dict[date, float]]) -> dict[date, flo
 
 
 def pick_as_of(calendar: list[date], combined: list[dict[date, float]]) -> date:
-    """The latest US trading day on which nearly every asset has a price."""
+    """The latest weekday. One when the US was open counts only once nearly every asset has its price."""
     for day in reversed(calendar[-10:]):
-        if sum(day in values for values in combined) >= COVERAGE * len(combined):
+        if not us_open(day) or sum(day in values for values in combined) >= COVERAGE * len(combined):
             return day
     raise SystemExit("No recent day has prices for enough assets.")
 
@@ -54,11 +57,12 @@ def align(values: dict[date, float], calendar: list[date]) -> tuple[list[float |
     return out, age
 
 
-def moves(closes: list[float | None]) -> dict:
+def moves(closes: list[float | None], traded: list[bool]) -> dict:
     """Percent change and size in standard deviations for each horizon.
 
     The standard deviation is that of all moves over the same horizon that
     ended in the last two years, so a weekly move is compared with weekly moves.
+    One-day moves leave out days without a new price, which would shrink it.
     """
     out = {}
     for name, step in HORIZONS.items():
@@ -67,7 +71,8 @@ def moves(closes: list[float | None]) -> dict:
             for before, now in zip(closes, closes[step:])
         ]
         latest = changes[-1] if changes else None
-        sample = [change for change in changes[-SD_WINDOW:] if change is not None]
+        counts = traded[step:] if step == 1 else [True] * len(changes)
+        sample = [c for c, new in list(zip(changes, counts))[-SD_WINDOW:] if c is not None and new]
         sd = statistics.stdev(sample) if len(sample) >= MIN_SAMPLE else None
         out[name] = {
             "pct": None if latest is None else round(latest * 100, 3),
@@ -104,31 +109,38 @@ def from_high(closes: list[float | None], calendar: list[date], daily_sd: float 
     }
 
 
-def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
+def build(config: dict, series: dict[str, dict[date, float]], until: date | None = None) -> dict:
+    """until is the last finished day, by default the last one with any price."""
     combined = {asset["symbol"]: combine(asset, series) for _, asset in assets(config)}
-    calendar = sorted(series[config["calendar_symbol"]])
+    sessions = sorted(series[config["calendar_symbol"]])
+    calendar = weekdays(sessions[0], until or max(max(values) for values in series.values()))
     as_of = pick_as_of(calendar, list(combined.values()))
     calendar = [day for day in calendar if day <= as_of]
+    sessions = [day for day in sessions if day <= as_of]
 
     groups, aligned = [], {}
     for group in config["groups"]:
         rows = []
         for asset in group["assets"]:
-            closes, age = align(combined[asset["symbol"]], calendar)
-            aligned[asset["symbol"]] = closes
+            values = combined[asset["symbol"]]
+            closes, age = align(values, calendar)
+            aligned[asset["symbol"]] = align(values, sessions)[0]
             if closes[-1] is None:
                 print(f"{asset['symbol']}: no recent price, left out")
                 continue
-            move = moves(closes)
+            traded = [day in values for day in calendar]
+            own = [(values[day], day) for day, new in zip(calendar, traded) if new]
+            year = [(c, d) for c, d in own if d >= calendar[-CHART_DAYS:][0]]
+            move = moves(closes, traded)
             daily_sd = move["1d"]["normal"]
             row = {
                 "symbol": asset["symbol"],
                 "name": asset["name"],
                 "last": float(f"{closes[-1]:.6g}"),
                 "moves": move,
-                "peak": from_high(closes, calendar, daily_sd),
-                "year_high": from_high(closes[-CHART_DAYS:], calendar[-CHART_DAYS:], daily_sd),
-                "rsi": rsi(closes),
+                "peak": from_high(*zip(*own), daily_sd),
+                "year_high": from_high(*zip(*year), daily_sd),
+                "rsi": rsi([close for close, _ in own]),
                 "chart": [c and float(f"{c:.5g}") for c in closes[-CHART_DAYS:]],
             }
             for key in ("unit", "label"):
@@ -142,19 +154,20 @@ def build(config: dict, series: dict[str, dict[date, float]]) -> dict:
     for pair in config.get("correlation_pairs", []):
         for symbol in pair["symbols"]:
             if symbol not in aligned:
-                aligned[symbol] = align(series[symbol], calendar)[0]
+                aligned[symbol] = align(series[symbol], sessions)[0]
     return {
         "as_of": as_of.isoformat(),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "dates": [day.isoformat() for day in calendar[-CHART_DAYS:]],
         "groups": groups,
         "insights": {
-            "dates": sampled([day.isoformat() for day in calendar]),
+            "dates": sampled([day.isoformat() for day in sessions]),
             "correlations": correlations(config, aligned),
             "dispersion": dispersion(config, aligned),
             "cyclicals": cyclicals(config, aligned),
         },
         "calendar": [day.isoformat() for day in calendar],
+        "sessions": [day.isoformat() for day in sessions],
     }
 
 
@@ -166,16 +179,16 @@ def dated(values: list[float | None], calendar: list[str]) -> dict:
 
 def split_history(screen: dict) -> dict[str, dict]:
     """Move the long series out of the screen, one file each, so the page opens fast."""
-    calendar, files = screen.pop("calendar"), {}
+    calendar, sessions, files = screen.pop("calendar"), screen.pop("sessions"), {}
     for group in screen["groups"]:
         for asset in group["assets"]:
             files[asset["symbol"]] = dated(asset.pop("history"), calendar)
     insights = screen["insights"]
     for item in insights["correlations"]:
-        files[f"corr-{item['id']}"] = {m: dated(item[m].pop("history"), calendar) for m in MEASURES}
+        files[f"corr-{item['id']}"] = {m: dated(item[m].pop("history"), sessions) for m in MEASURES}
     for kind in ("dispersion", "cyclicals"):
         for item in insights[kind]:
-            files[f"{kind}-{item['id']}"] = {"z": dated(item.pop("history"), calendar)}
+            files[f"{kind}-{item['id']}"] = {"z": dated(item.pop("history"), sessions)}
     return files
 
 
@@ -199,7 +212,7 @@ def report(series: dict[str, dict[date, float]], screen: dict) -> None:
 def main() -> None:
     config = load_config()
     series = {symbol: read_series(symbol) for symbol in series_symbols(config)}
-    screen = build(config, series)
+    screen = build(config, series, last_complete_day(datetime.now(timezone.utc)))
     insights = screen["insights"]
     figures = [item[m] for item in insights["correlations"] for m in MEASURES]
     figures += insights["dispersion"] + insights["cyclicals"]

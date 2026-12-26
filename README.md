@@ -5,18 +5,20 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 
 ## What the numbers mean
 
-- **As-of date.** Every asset shows the same date: the last US trading day that has fully finished everywhere. All
-  ETFs are US-listed, so they share one close. FX uses Twelve Data's daily close for the same date, whose
-  cut-off hour can differ from the New York close by a few hours. FX moves on US holidays are included in the next US trading day.
-- **1D, 1W, 1M.** Price changes over 1, 5 and 21 US trading days. Dividends are not included.
-- **SD.** The move divided by the standard deviation of all moves over the same horizon in the last 504 trading days
-  (two years). A weekly move is compared with weekly moves. Every move is green or red unless it
+- **As-of date.** Every asset shows the same date: the last finished weekday, whichever markets were open. An
+  asset that did not trade that day carries its last price, which is dated under its name. All ETFs are US-listed, those
+  for other countries included, so on a US holiday only FX has new prices. FX uses Twelve Data's daily close for the same date, whose
+  cut-off hour can differ from the New York close by a few hours.
+- **1D, 1W, 1M.** Price changes over 1, 5 and 22 weekdays. Dividends are not included.
+- **SD.** The move divided by the standard deviation of all moves over the same horizon in the last two years. One-day
+  moves leave out days when the asset did not trade. A weekly move is compared with weekly moves. Every move is green or red unless it
   rounds to zero, and the colour is strongest from 3 SD.
 - **RSI.** 14-day relative strength index with Wilder's smoothing. Above 70 is marked high and above 90 very high.
   Below 30 is marked low and below 10 very low.
 - **Peak.** How far the price is below its highest close in the stored history, about 20 years at most. The second line
   divides that by the standard deviation of one-day moves over two years. The detail view adds the one-year high.
 - **Big movers.** Assets that moved by more than 1.5 SD over any of the three periods.
+- **Insights** use US trading days only, so on a US holiday they stay at the previous day.
 - **Rolling correlation.** For a group, the average correlation over every pair of its assets. The one-month figure uses
   21 daily moves. The two-month figure uses 5-day moves taken on each of 42 days, so the weeks overlap. The mean and SD
   it is compared with cover the last two years. FX pairs all share the SGD, which lifts their correlation.
@@ -51,7 +53,8 @@ branch, replaced each day. If more than a fifth of price downloads fail, the job
      variable named `SUMMARY_MODEL` changes the model.
 3. In **Actions > Daily update**, choose **Run workflow**. The first run takes about 12 minutes because of the free
    plan's limit of 8 prices a minute. After that it runs at about 06:23 Singapore time every day, after the
-   New York close. Runs at 07:07, 08:37 and 14:17 catch up if GitHub starts one late or skips it. The first run from
+   New York close. GitHub can start runs hours late, so there are others at 07:07, 08:37, 14:17, 22:23 and 02:23, and whichever
+   comes first after the close brings in the new day. The first run from
    08:37 also reads the closes once more, because currencies trade on after New York closes.
 
 ## Using the price history

@@ -4,12 +4,15 @@ on:
   schedule:
     # Times are UTC. 06:23 Singapore time every day, after the New York close, so
     # the page is ready soon after 06:30. GitHub can start a run late or skip it,
-    # so 07:07, 08:37 and 14:17 catch up. From 08:37 the day is over in London too,
+    # so 07:07, 08:37 and 14:17 catch up, and 22:23 and 02:23 may arrive in the
+    # morning when it runs hours behind. From 08:37 the day is over in London too,
     # and closes read early are read once more.
     - cron: "23 22 * * *"
     - cron: "7 23 * * *"
     - cron: "37 0 * * *"
     - cron: "17 6 * * *"
+    - cron: "23 14 * * *"
+    - cron: "23 18 * * *"
   workflow_dispatch:
   push:
     branches: [main]
