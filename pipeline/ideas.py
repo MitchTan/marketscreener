@@ -75,7 +75,7 @@ Rules:
 use two: long EURSGD and short USDSGD is long euro against US dollar.
 - For bond funds, a rise means yields fell. All funds are US-listed and priced in USD.
 - Take every number, event and date from the data given, never from memory. Say so if the evidence is thin or mixed.
-- The size of each view is calculated separately so that each one adds the same risk, and the portfolio is scaled to a fixed volatility target. Conviction does not change the size. Do not give weights for the new portfolio.
+- The size of each view is calculated separately so that each one adds the same risk, and the portfolio is scaled to 10% volatility a year with at most 2x leverage. Conviction does not change the size. Do not give weights for the new portfolio.
 - Avoid views on pegged or nearly pegged currencies and on very short bonds, because equal risk would make them huge positions.
 - Use plain, short sentences."""
 
@@ -311,7 +311,7 @@ def tables(records: list[dict], results: dict) -> dict[str, str]:
                                        v["vol"], v["long_vol"], v["short_vol"], v["multiplier"], v["erc_weight"], v["weight"], v["long_weight"], v["short_weight"],
                                        *("" if v[leg] is None else round(v[leg] * r["notional"], 2) for leg in ("long_weight", "short_weight"))]
                                       for r in records for v in r["views"]]),
-        "weights": table(["date", "asset", "weight", "amount", "notional", "target_vol", "scale"], [[r["date"], symbol, weight, r["amounts"][symbol], r["notional"], r["target_vol"], r["scale"]] for r in records for symbol, weight in r["weights"].items()]),
+        "weights": table(["date", "asset", "weight", "amount", "notional", "target_vol", "expected_vol", "scale"], [[r["date"], symbol, weight, r["amounts"][symbol], r["notional"], r["target_vol"], r["vol"], r["scale"]] for r in records for symbol, weight in r["weights"].items()]),
         "performance": table(["date", "weights_date", "return", "profit", "cumulative_return", "cumulative_profit"],
                              [[row["date"], row["weights_date"], f"{row['return']:.8f}", f"{row['profit']:.2f}", f"{row['total_return']:.8f}", f"{row['total_profit']:.2f}"] for row in results["rows"]]),
     }
@@ -366,7 +366,7 @@ def main() -> None:
                 removed = [item for item in last["removed"] if item["opened"] != day] + [item for item in removed if item["opened"] != day]
                 records.pop()
             settings = read_json(ROOT / "config" / "ideas.json")
-            sizes = portfolio.size(views, weekly, settings["target_vol"], settings["notional"])
+            sizes = portfolio.size(views, weekly, settings["target_vol"], settings["notional"], settings["max_leverage"])
             records.append({"date": day, "data_date": as_of, "generated_at": now.isoformat(timespec="seconds")} | record | {"views": views, "removed": removed} | sizes)
             write_json(STORE, store)
     if not records:

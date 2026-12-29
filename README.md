@@ -128,7 +128,8 @@ their sizes change.
 - **Long-short views.** The long leg is multiplied by vol(short) / vol(long), which makes both legs equally volatile. The view's volatility
   is that of the scaled long return less the short return. The same ratio is kept in the weights.
 - **Weights** form an equal risk contribution portfolio, using the covariance of the views' weekly returns, scaled to 10% expected volatility a
-  year on a fixed notional of US$100,000. Both are set in `config/ideas.json`. There is no cap on the total size. Conviction does not change them. An asset in several views gets the sum of its weights.
+  year on a fixed notional of US$100,000. All three are set in `config/ideas.json`. Longs plus shorts, after netting
+  each asset across views, are capped at 2x the notional. When the cap applies, expected volatility is below 10%. Conviction does not change them. An asset in several views gets the sum of its weights.
 - **Timing.** Weights dated D use the close before D and are traded at the close of D, so their first return is that of the next day.
   When New York is closed on D, they wait for the next open day.
 - **Performance** is each day's weights times that day's price returns on the same notional, added up and not compounded, before costs, dividends and interest. FX returns are against SGD

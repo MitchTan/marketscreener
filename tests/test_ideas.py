@@ -32,7 +32,7 @@ def view(idea, long="", short="", **more):
 
 def record(day, *views, **more):
     views = [dict(v) for v in views]
-    sizes = portfolio.size(views, WEEKLY, 0.1, 100_000)
+    sizes = portfolio.size(views, WEEKLY, 0.1, 100_000, 99)
     return {"date": day, "data_date": "2026-12-01", "generated_at": f"{day}T00:00:00+00:00", "by": "claude", "commentary": "text", "views": views, "removed": []} | sizes | more
 
 
@@ -55,7 +55,7 @@ def test_long_leg_is_scaled_to_the_volatility_of_the_short_leg():
 
 def test_every_view_adds_the_same_risk_and_legs_keep_their_ratio():
     views = [view(1, "A", "B"), view(2, "C"), view(3, "", "A"), view(4, "D", "C")]
-    out = portfolio.size(views, WEEKLY, 0.1, 100_000)
+    out = portfolio.size(views, WEEKLY, 0.1, 100_000, 99)
     assert [v["risk"] for v in views] == pytest.approx([0.25] * 4, abs=1e-3)
     assert sum(v["erc_weight"] for v in views) == pytest.approx(1, abs=1e-5)
     assert views[0]["long_weight"] / -views[0]["short_weight"] == pytest.approx(views[0]["multiplier"], rel=1e-3)
@@ -63,7 +63,16 @@ def test_every_view_adds_the_same_risk_and_legs_keep_their_ratio():
     returns = [sum(w * WEEKLY[s][i] for s, w in out["weights"].items()) for i in range(len(WEEKLY["A"]))]
     assert portfolio.annual_vol(returns) == pytest.approx(0.1, rel=1e-3)  # the target
     assert out["amounts"]["A"] == pytest.approx(out["weights"]["A"] * 100_000, abs=0.2)
-    assert portfolio.size([], WEEKLY, 0.1, 100_000)["weights"] == {}
+    assert portfolio.size([], WEEKLY, 0.1, 100_000, 99)["weights"] == {}
+
+
+def test_leverage_is_capped_and_the_risk_split_stays_equal():
+    views = [view(1, "C", "D"), view(2, "", "C"), view(3, "A")]
+    free = portfolio.size([dict(v) for v in views], WEEKLY, 0.1, 100_000, 99)
+    capped = portfolio.size(views, WEEKLY, 0.1, 100_000, free["gross"] / 2)
+    assert not free["capped"] and free["vol"] == pytest.approx(0.1)
+    assert capped["capped"] and capped["gross"] == pytest.approx(free["gross"] / 2, abs=1e-5) and capped["vol"] == pytest.approx(0.05, abs=1e-5)
+    assert [v["risk"] for v in views] == pytest.approx([1 / 3] * 3, abs=1e-3)
 
 
 def test_uncorrelated_views_are_weighted_by_inverse_volatility():

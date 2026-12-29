@@ -67,19 +67,27 @@ def erc(cov: list[list[float]]) -> list[float]:
     return [value / total for value in x]
 
 
-def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, notional: float) -> dict:
+def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, notional: float, max_leverage: float) -> dict:
     """Fill in each view's risk figures and weights. Returns the asset weights and portfolio figures.
 
-    Weights are shares of the notional. scale is what the ERC weights are multiplied by to reach the target.
+    Weights are shares of the notional. scale is what the ERC weights are multiplied by to reach the target,
+    or less if longs plus shorts, after netting each asset across views, would exceed max_leverage times the notional.
     """
-    figures = {"notional": notional, "target_vol": target_vol}
+    figures = {"notional": notional, "target_vol": target_vol, "max_leverage": max_leverage}
     if not views:
-        return figures | {"weights": {}, "amounts": {}, "unscaled_vol": 0.0, "scale": 0.0, "gross": 0.0, "net": 0.0}
+        return figures | {"weights": {}, "amounts": {}, "vol": 0.0, "scale": 0.0, "capped": False, "gross": 0.0, "net": 0.0}
     measured = [measure(view, weekly) for view in views]
     cov = covariance([m["returns"] for m in measured])
     shares = erc(cov)
     total = math.sqrt(sum(a * b * cov[i][j] for i, a in enumerate(shares) for j, b in enumerate(shares)))
-    scale = target_vol / total
+    exposure: dict[str, float] = {}
+    for view, m, share in zip(views, measured, shares):
+        for symbol, part in ((view["long"], share * m["multiplier"]), (view["short"], -share)):
+            if symbol:
+                exposure[symbol] = exposure.get(symbol, 0.0) + part
+    gross = sum(map(abs, exposure.values()))
+    wanted, allowed = target_vol / total, max_leverage / gross if gross else math.inf
+    scale = min(wanted, allowed)
     weights: dict[str, float] = {}
     for i, (view, m, share) in enumerate(zip(views, measured, shares)):
         view.update({key: None if m[key] is None else round(m[key], 6) for key in ("long_vol", "short_vol", "multiplier", "vol")})
@@ -92,7 +100,7 @@ def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, n
                 weights[view[leg]] = weights.get(view[leg], 0.0) + view[f"{leg}_weight"]
     weights = {symbol: round(weight, 6) for symbol, weight in sorted(weights.items(), key=lambda item: -item[1])}
     amounts = {symbol: round(weight * notional, 2) for symbol, weight in weights.items()}
-    return figures | {"weights": weights, "amounts": amounts, "unscaled_vol": round(total, 6), "scale": round(scale, 6), "gross": round(sum(map(abs, weights.values())), 6), "net": round(sum(weights.values()), 6)}
+    return figures | {"weights": weights, "amounts": amounts, "vol": round(scale * total, 6), "scale": round(scale, 6), "capped": allowed < wanted, "gross": round(sum(map(abs, weights.values())), 6), "net": round(sum(weights.values()), 6)}
 
 
 def traded_on(records: list[dict], calendar: list[date]) -> dict[date, dict]:
