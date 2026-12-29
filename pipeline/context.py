@@ -3,11 +3,15 @@
 Kept apart from the daily summary so that a later question-and-answer feature
 can send Claude exactly the same context.
 """
+from datetime import datetime, timedelta
+
+TOP_STORIES = 180
 
 
-def number_headlines(screen: dict, news: dict, per_asset: int = 3) -> list[dict]:
-    """One flat, de-duplicated list of headlines. A headline's id is its index."""
-    out, seen = [], set()
+def number_headlines(screen: dict, news: dict, per_asset: int = 3, since: str = "") -> list[dict]:
+    """Top stories published after since, then headlines for each asset: one flat, de-duplicated list of headlines. A headline's id is its index."""
+    out = [item for item in news.get("top", []) if item["time"] > since][:TOP_STORIES]
+    seen = {item["link"] for item in out}
     for group in screen["groups"]:
         for asset in group["assets"]:
             for item in news["assets"].get(asset["symbol"], [])[:per_asset]:
@@ -45,7 +49,18 @@ def macro_lines(macro: dict | None) -> list[str]:
     return lines
 
 
-def market_context(screen: dict, headlines: list[dict], macro: dict | None = None) -> str:
+def calendar_lines(releases: dict | None, now: datetime, days: int = 5) -> list[str]:
+    """The main economic releases of the next few days."""
+    until = (now + timedelta(days=days)).isoformat()
+    ahead = [e for e in (releases or {}).get("events", []) if now.isoformat() < e["at"] < until and (e["id"] or e["impact"] == "High")]
+    if not ahead:
+        return []
+    lines = ["", "## Economic releases ahead: time in UTC | country | release | economists' forecast | previous"]
+    return lines + [f"{e['at'][:16]} | {e['country']} | {e['title']} | {e['forecasts'][-1][1] if e['forecasts'] else 'none yet'} | {e['previous'] or 'n/a'}"
+                    for e in sorted(ahead, key=lambda e: e["at"])]
+
+
+def market_context(screen: dict, headlines: list[dict], macro: dict | None = None, releases: dict | None = None, now: datetime | None = None) -> str:
     lines = [f"As of the close of {screen['as_of']}", "", "symbol | name | 1D | 1W | 1M"]
     rows = [asset for group in screen["groups"] for asset in group["assets"]]
     if sum("stale_from" in asset for asset in rows) > len(rows) / 2:
@@ -58,9 +73,12 @@ def market_context(screen: dict, headlines: list[dict], macro: dict | None = Non
             words = "" if stale else VOLUME_WORDS.get(asset.get("volume", {}).get("signal"), "")
             lines.append(f"{asset['symbol']} | {asset['name']} | {cells}{stale}{words and ' | ' + words}")
     lines += macro_lines(macro)
+    if now:
+        lines += calendar_lines(releases, now)
+        lines += ["", f"It is now {now:%A %Y-%m-%d %H:%M} UTC."]
     lines += ["", "<headlines>"]
     lines += [
-        f"[{i}] ({h['symbol']}, {h['source']}, {h['time'][:10]}) {h['title']}"
+        f"[{i}] ({', '.join(filter(None, [h.get('symbol'), h['source'], h['time'][:16]]))}) {h['title']}{' | ' + h['summary'] if h.get('summary') else ''}"
         for i, h in enumerate(headlines)
     ]
     lines.append("</headlines>")

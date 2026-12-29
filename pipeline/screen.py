@@ -12,6 +12,7 @@ from datetime import date, datetime, timezone
 from .common import SITE_DATA, SITE_HISTORY, assets, legs, load_config, series_symbols, write_json
 from .correlation import MEASURES, correlations, sampled
 from .days import us_open, weekdays
+from .indices import series_name
 from .prices import last_complete_day, read_series
 from .spread import cyclicals, dispersion
 from .volume import add_volume
@@ -110,6 +111,51 @@ def from_high(closes: list[float | None], calendar: list[date], daily_sd: float 
     }
 
 
+def make_row(asset: dict, values: dict[date, float], calendar: list[date], closes: list[float | None], age: int) -> dict:
+    """One line of the markets table, from the asset's own prices and its closes on the calendar."""
+    traded = [day in values for day in calendar]
+    own = [(values[day], day) for day, new in zip(calendar, traded) if new]
+    year = [(c, d) for c, d in own if d >= calendar[-CHART_DAYS:][0]]
+    move = moves(closes, traded)
+    daily_sd = move["1d"]["normal"]
+    row = {
+        "symbol": asset["symbol"],
+        "name": asset["name"],
+        "last": float(f"{closes[-1]:.6g}"),
+        "moves": move,
+        "peak": from_high(*zip(*own), daily_sd),
+        "year_high": from_high(*zip(*year), daily_sd),
+        "rsi": rsi([close for close, _ in own]),
+        "chart": [c and float(f"{c:.5g}") for c in closes[-CHART_DAYS:]],
+    }
+    for key in ("unit", "label", "quote", "code", "base"):
+        if key in asset:
+            row[key] = asset[key]
+    row["history"] = [c and float(f"{c:.5g}") for c in closes]
+    if age:
+        row["stale_from"] = calendar[-1 - age].isoformat()
+    return row
+
+
+def other_side(asset: dict, series: dict[str, dict[date, float]]) -> tuple[dict, dict[date, float]] | None:
+    """The same asset seen another way: the index or future behind a fund, or a currency against USD instead of SGD."""
+    shown = {"name": asset["name"], "base": asset["symbol"]} | {key: asset[key] for key in ("label",) if key in asset}
+    if index := asset.get("index"):
+        values = series.get(series_name(index["symbol"]))
+        return (shown | {"symbol": f"idx-{asset['symbol']}", "code": index["name"], "quote": index["quote"]}, values) if values else None
+    if "legs" not in asset:
+        return None
+    rest = [leg for leg in asset["legs"] if leg["symbol"] != "USD/SGD"]
+    if not rest:  # the US dollar's row becomes the Singapore dollar's
+        shown = {"name": "Singapore dollar", "label": "SG dollar", "base": asset["symbol"]}
+        rest, code = [{"symbol": "USD/SGD", "invert": True}], "SGD"
+    else:
+        code = asset["symbol"][:3]
+    unit = asset.get("unit", 1)
+    shown |= {"symbol": code + "USD", "quote": f"USD per {unit:,} {code}"}
+    return shown, combine({"legs": rest, "unit": unit}, series)
+
+
 def build(config: dict, series: dict[str, dict[date, float]], until: date | None = None) -> dict:
     """until is the last finished day, by default the last one with any price."""
     combined = {asset["symbol"]: combine(asset, series) for _, asset in assets(config)}
@@ -129,29 +175,16 @@ def build(config: dict, series: dict[str, dict[date, float]], until: date | None
             if closes[-1] is None:
                 print(f"{asset['symbol']}: no recent price, left out")
                 continue
-            traded = [day in values for day in calendar]
-            own = [(values[day], day) for day, new in zip(calendar, traded) if new]
-            year = [(c, d) for c, d in own if d >= calendar[-CHART_DAYS:][0]]
-            move = moves(closes, traded)
-            daily_sd = move["1d"]["normal"]
-            row = {
-                "symbol": asset["symbol"],
-                "name": asset["name"],
-                "last": float(f"{closes[-1]:.6g}"),
-                "moves": move,
-                "peak": from_high(*zip(*own), daily_sd),
-                "year_high": from_high(*zip(*year), daily_sd),
-                "rsi": rsi([close for close, _ in own]),
-                "chart": [c and float(f"{c:.5g}") for c in closes[-CHART_DAYS:]],
-            }
-            for key in ("unit", "label"):
-                if key in asset:
-                    row[key] = asset[key]
-            row["history"] = [c and float(f"{c:.5g}") for c in closes]
-            if age:
-                row["stale_from"] = calendar[-1 - age].isoformat()
-            rows.append(row)
+            rows.append(make_row(asset, values, calendar, closes, age))
         groups.append({k: group[k] for k in ("id", "name", "short", "note")} | {"assets": rows})
+        if "other" in group:
+            others = []
+            for shown, values in filter(None, (other_side(asset, series) for asset in group["assets"])):
+                closes, age = align(values, calendar)
+                if closes[-1] is not None:
+                    others.append(make_row(shown, values, calendar, closes, age))
+            if others:
+                groups[-1]["other"] = group["other"] | {"assets": others}
     for pair in config.get("correlation_pairs", []):
         for symbol in pair["symbols"]:
             if symbol not in aligned:
@@ -182,7 +215,7 @@ def split_history(screen: dict) -> dict[str, dict]:
     """Move the long series out of the screen, one file each, so the page opens fast."""
     calendar, sessions, files = screen.pop("calendar"), screen.pop("sessions"), {}
     for group in screen["groups"]:
-        for asset in group["assets"]:
+        for asset in group["assets"] + group.get("other", {}).get("assets", []):
             files[asset["symbol"]] = dated(asset.pop("history"), calendar)
     insights = screen["insights"]
     for item in insights["correlations"]:
@@ -213,8 +246,10 @@ def report(series: dict[str, dict[date, float]], screen: dict) -> None:
 def main() -> None:
     config = load_config()
     series = {symbol: read_series(symbol) for symbol in series_symbols(config)}
-    screen = build(config, series, last_complete_day(datetime.now(timezone.utc)))
+    indices = {name: values for _, asset in assets(config) if "index" in asset and (values := read_series(name := series_name(asset["index"]["symbol"])))}
+    screen = build(config, series | indices, last_complete_day(datetime.now(timezone.utc)))
     add_volume(screen, series)
+    print("Other views: " + ", ".join(f"{len(g['other']['assets'])} {g['id']}" for g in screen["groups"] if "other" in g))
     insights = screen["insights"]
     figures = [item[m] for item in insights["correlations"] for m in MEASURES]
     figures += insights["dispersion"] + insights["cyclicals"]

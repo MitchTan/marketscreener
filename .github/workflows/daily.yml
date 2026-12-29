@@ -93,6 +93,7 @@ jobs:
       - run: python -m pipeline.prices
         env:
           TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+      - run: python -m pipeline.indices
       - run: python -m pipeline.screen
       - run: python -m pipeline.news
       - run: python -m pipeline.releases
