@@ -32,7 +32,10 @@ a { color: inherit; }
 #theme svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 h1 { font-size: 18px; line-height: 1.25; font-weight: 700; }
 #asof { color: var(--muted); font-size: 13px; }
-.tabs { display: flex; gap: clamp(12px, 4.6vw, 22px); margin-top: 4px; }
+.tabs { display: flex; gap: clamp(8px, 3.4vw, 22px); margin-top: 4px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+.tabs::-webkit-scrollbar { display: none; }
+@media (max-width: 429px) { .tabs { justify-content: space-between; font-size: 14px; } }
+@media (max-width: 374px) { .tabs { gap: 6px; font-size: 13px; } }
 .tabs button { min-height: 44px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
 .tabs [aria-selected="true"] { color: var(--ink); border-color: var(--ink); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; scrollbar-width: none; }
@@ -246,3 +249,33 @@ i.hike { background: rgb(var(--hot)); }
 .story [open] summary::before { content: "\2212"; }
 .watch { margin: 6px 0 0; padding-left: 20px; }
 .watch li + li { margin-top: 8px; }
+
+/* AI ideas */
+#ideas .block p + p { margin-top: 8px; }
+#ideas .block h3 { margin-top: 20px; font-size: 15px; }
+#ideas .views .c-conviction { width: 72px; }
+#ideas .views .c-ticker { width: 66px; }
+.ticker { margin: 0 !important; padding: 0 !important; font-size: 13px; }
+.lead-in { font-size: 17px; font-weight: 600; }
+.sheet-body p + p { margin-top: 8px; }
+.views tbody th button { padding-block: 8px; font-size: 14px; }
+.views tbody th small { margin-top: 2px; }
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; line-height: 18px; }
+#ideas .gone { margin-top: 6px; }
+.weights thead th:first-child { width: 38%; }
+.weights .c-bar { width: auto; text-align: center; }
+#ideas .weights .c-amount { width: 84px; }
+.tilt { position: relative; height: 12px; border-radius: 2px; background: linear-gradient(var(--muted), var(--muted)) center / 1px 100% no-repeat; }
+.tilt i { position: absolute; top: 0; height: 100%; border-radius: 2px; }
+.tilt .is-long { left: 50%; background: rgb(var(--up) / .75); }
+.tilt .is-short { right: 50%; background: rgb(var(--down) / .75); }
+.sizing thead th:first-child { width: auto; }
+#ideas .sizing .c-move { width: 46px; }
+#ideas .sizing .c-size { width: 78px; }
+.sizing tbody th { padding-block: 8px; line-height: 1.25; }
+.screen tbody .still { cursor: default; }
+.chart .zero-line { stroke: var(--muted); }
+.chart .chosen { stroke: rgb(var(--far)); stroke-width: 2.5; }
+.chart .chosen-dot { fill: rgb(var(--far)); }
+.chart .faint-dot { fill: var(--muted); opacity: .45; }
+.assets { padding-top: 4px; }

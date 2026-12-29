@@ -47,6 +47,7 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | News | `python -m pipeline.news` | `site/data/news.json` |
 | Econ | `python -m pipeline.macro` | `data/macro.json`, `site/data/macro.json` and one history file per line |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
+| AI ideas | `python -m pipeline.ideas` | `data/portfolio/days.json`, three CSV files beside it, and `site/data/ideas.json` |
 | Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |
 
 Prices come from Twelve Data, whose free plan is for personal use only. Local indices and futures come from Yahoo Finance's
@@ -113,6 +114,31 @@ The maturities, inflation measures and futures contracts are listed in `config/m
 - **Rate expectations** cover the average rate over a quarter, not a single Fed meeting.
 - The Atlanta Fed and Cleveland Fed data are for personal, noncommercial use.
 
+## AI ideas
+
+`pipeline/ideas.py` asks Claude once for every weekday. It first decides whether each open view still holds, then adds new ones if any
+are compelling. It reads the Markets, Insights and Econ figures, the briefings of the past month, the latest headlines, and
+headlines of the past week and month on the themes in `config/ideas.json`. On Monday morning in Singapore it reviews the views
+made on Saturday once more, to take in the weekend's news. If Claude cannot be asked, the previous views stay and only
+their sizes change.
+
+`pipeline/portfolio.py` does the arithmetic:
+
+- **Volatility** is the standard deviation of 5-day returns over the last year, taken on each of 261 weekdays, times the square root of 52.
+- **Long-short views.** The long leg is multiplied by vol(short) / vol(long), which makes both legs equally volatile. The view's volatility
+  is that of the scaled long return less the short return. The same ratio is kept in the weights.
+- **Weights** form an equal risk contribution portfolio, using the covariance of the views' weekly returns, scaled to 10% expected volatility a
+  year on a fixed notional of US$100,000. All three are set in `config/ideas.json`. Longs plus shorts, after netting
+  each asset across views, are capped at 2x the notional. When the cap applies, expected volatility is below 10%. Conviction does not change them. An asset in several views gets the sum of its weights.
+- **Timing.** Weights dated D use the close before D and are traded at the close of D, so their first return is that of the next day.
+  When New York is closed on D, they wait for the next open day.
+- **Performance** is each day's weights times that day's price returns on the same notional, added up and not compounded, before costs, dividends and interest. FX returns are against SGD
+  and fund returns are in USD.
+
+Every day is stored as it was published, from the first run on. There is no backfill. `data/portfolio` in the unpacked store, and the buttons at the
+bottom of the tab, give three tables: `views.csv` (one row per view and day, with `long_asset`, `short_asset`, conviction, volatilities, ratio and
+weights), `weights.csv` (one row per asset and day) and `performance.csv`.
+
 ## Economic releases
 
 **This page is hidden for now.** Two switches at the top of `config/releases.json` control it:
@@ -169,7 +195,7 @@ same text, but it needs a small server function to hold the API key. Never put t
 pip install -r requirements-dev.txt
 python -m pytest
 export TWELVE_DATA_API_KEY=... PAGE_PASSPHRASE=...
-python -m pipeline.prices && python -m pipeline.indices && python -m pipeline.screen && python -m pipeline.news && python -m pipeline.macro && python -m pipeline.summary
+python -m pipeline.prices && python -m pipeline.indices && python -m pipeline.screen && python -m pipeline.news && python -m pipeline.macro && python -m pipeline.summary && python -m pipeline.ideas
 python -m pipeline.vault publish
 python -m http.server -d site
 ```
