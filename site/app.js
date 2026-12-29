@@ -2,7 +2,7 @@
 
 const HORIZONS = [["1d", "1D", "1 day"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"]];
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["markets", "briefing", "ideas", "insights", "news", "econ", "releases"];
+const VIEWS = ["markets", "insights", "ideas", "briefing", "econ", "news", "releases"];
 const WITH_CHIPS = ["markets", "insights", "news", "releases"];
 const BIG_MOVE = 2; // standard deviations
 const INLINE_DAYS = 131; // weekdays in 6 months, for the small charts in the table

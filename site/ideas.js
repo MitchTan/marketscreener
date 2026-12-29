@@ -1,5 +1,5 @@
 "use strict";
-/* The AI ideas tab: the views, their weights, and how both have done. Uses the helpers in app.js,
+/* The AI portfolio tab: the views, their weights, and how both have done. Uses the helpers in app.js,
    which loads after this file. pipeline/ideas.py and pipeline/portfolio.py make the data. */
 
 const picked = { asset: null };
@@ -106,7 +106,7 @@ async function download(name, button) {
   button.disabled = true;
   try {
     const csv = (ideas.files ?? await loadHistory("ideas-data"))[name];
-    const link = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `ai-ideas-${name}.csv` });
+    const link = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `ai-portfolio-${name}.csv` });
     document.body.append(link);
     link.click();
     link.remove();
