@@ -1,0 +1,7 @@
+{
+ "cash": "USD",
+ "home": "SGD",
+ "singstat": {"table": "M700071", "row": "Compounded Singapore Overnight Rate Average (SORA) - 3 Month"},
+ "bis": {"EUR": "XM", "GBP": "GB", "CHF": "CH", "JPY": "JP", "CNY": "CN", "HKD": "HK", "KRW": "KR", "INR": "IN", "MYR": "MY", "THB": "TH", "IDR": "ID", "AUD": "AU", "NZD": "NZ", "CAD": "CA"},
+ "fixed": {"TWD": {"rate": 2.125, "from": "2026-12-17", "source": "Central Bank of the Republic of China (Taiwan), discount rate. No free daily source, so update it here when it changes."}}
+}

@@ -2,6 +2,8 @@
  "notional": 100000,
  "target_vol": 0.10,
  "max_leverage": 2,
+ "correlation_shrink": 0.25,
+ "drawdown_sd": 2,
  "themes": [
   {"name": "US economy", "news": "US economy inflation jobs outlook"},
   {"name": "Federal Reserve", "news": "Federal Reserve interest rates outlook"},

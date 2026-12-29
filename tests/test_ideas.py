@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipeline import ideas, portfolio
+from pipeline import carry, ideas, portfolio
 from pipeline.common import ROOT, load_config, assets
 from pipeline.days import weekdays
 
@@ -23,6 +23,11 @@ def walk(seed, sd=0.01, n=len(CALENDAR)):
 
 CLOSES = {"A": walk(1), "B": walk(2, 0.02), "C": walk(3, 0.005), "D": walk(4), "XSGD": walk(5, 0.0001)}
 WEEKLY = {symbol: portfolio.weekly_returns(values) for symbol, values in CLOSES.items()}
+
+
+class Carry:
+    """No downloads in tests."""
+    update, income, missing = staticmethod(lambda *_: {}), staticmethod(lambda *_: None), staticmethod(lambda *_: [])
 
 
 def view(idea, long="", short="", **more):
@@ -118,7 +123,7 @@ def test_a_day_is_reviewed_once_and_a_monday_twice():
 
 def answer(reviews=(), new=()):
     base = {"reason": "why", "commentary": "long text", "wrong_if": "x", "conviction": 3, "source_ids": [0, 0, 9]}
-    return ideas.Recommendation.model_validate({"positioning": "text", "reviews": [base | {"change": "since", "holds": True} | r for r in reviews],
+    return ideas.Recommendation.model_validate({"positioning": "text", "reviews": [base | {"change": "since", "challenge": "against", "holds": True} | r for r in reviews],
                                                 "new_ideas": [base | {"long": "", "short": ""} | n for n in new]})
 
 
@@ -164,7 +169,7 @@ def test_briefing_text_is_read_whatever_its_sections_are_called(tmp_path):
 def test_a_failed_call_keeps_the_views_and_updates_their_sizes(tmp_path, monkeypatch):
     config = {"calendar_symbol": "A", "groups": [{"id": "g", "name": "G", "short": "G", "note": "", "assets": [{"symbol": s, "name": s} for s in "ABCD"]}]}
     for name, value in {"SITE_DATA": tmp_path, "SITE_HISTORY": tmp_path / "h", "FOLDER": tmp_path / "p", "STORE": tmp_path / "p/days.json", "SUMMARIES": tmp_path / "s",
-                        "load_config": lambda: config, "read_series": lambda s: dict(zip(CALENDAR, CLOSES[s])), "theme_headlines": lambda now: []}.items():
+                        "load_config": lambda: config, "carry": Carry, "read_series": lambda s: dict(zip(CALENDAR, CLOSES[s])), "theme_headlines": lambda now: []}.items():
         monkeypatch.setattr(ideas, name, value)
     now = datetime.now(timezone.utc)
     ideas.write_json(tmp_path / "screener.json", {"as_of": "2026-12-31", "groups": [{"id": "g", "name": "G", "note": "", "assets": []}]})
@@ -203,3 +208,58 @@ def test_currencies_are_long_only_against_sgd():
     day = {"date": "2026-12-29", "data_date": "2026-12-28", "by": "claude", "generated_at": "2026-12-29T02:00:00+00:00"}
     now = datetime(2026, 12, 29, 4, tzinfo=timezone.utc)
     assert ideas.review_due(day | last, "2026-12-28", now) and not ideas.review_due(day | {"views": views}, "2026-12-28", now)
+
+
+def test_correlations_are_shrunk_but_volatilities_are_not():
+    series = [WEEKLY["A"], WEEKLY["B"]]
+    raw, shrunk = portfolio.covariance(series), portfolio.covariance(series, 0.25)
+    assert shrunk[0][0] == raw[0][0] and shrunk[0][1] == pytest.approx(0.75 * raw[0][1])
+
+
+def test_dividends_and_interest_are_added_to_the_price_return():
+    calendar, closes = [date(2026, 12, 24), date(2026, 12, 25), date(2026, 12, 28)], {"TLT": [100.0, 100.0, 99.0], "AUDSGD": [0.9, 0.9, 0.9]}
+    store = {"dividends": {"TLT": {"2026-12-28": 1.0}}, "rates": {"USD": {"2026-12-01": 3.65}, "AUD": {"2026-12-20": 4.65, "2026-12-28": 9.0}, "SGD": {"2026-12-01": 1.0}}}
+    earned = carry.income(store, closes, calendar)
+    assert earned("TLT", 2) == (pytest.approx(0.01), pytest.approx(-0.0003))  # three days of interest over a weekend
+    assert earned("AUDSGD", 2) == (0.0, pytest.approx(0.0365 * 3 / 365))
+    record = {"date": "2026-12-24", "notional": 1000, "weights": {"TLT": -1.0}, "views": [{"idea": 1, "long": "", "short": "TLT", "short_weight": -1.0, "weight": 1.0, "vol": 0.1}]}
+    out = portfolio.performance([record], closes, calendar, earned)
+    last = out["rows"][-1]
+    assert last["price"] == pytest.approx(10) and last["dividends"] == pytest.approx(-10) and last["interest"] == pytest.approx(0.3)
+    assert last["total_profit"] == pytest.approx(0.4) and out["ideas"][1] == pytest.approx(0.4)  # one more day of interest on the 25th
+
+
+def test_drawdown_is_measured_from_the_best_point_in_monthly_sds():
+    calendar = weekdays(date(2026, 12, 21), date(2026, 12, 31))[:4]
+    record = {"date": "2026-12-21", "notional": 1000, "weights": {"A": 0.5}, "views": [{"idea": 1, "long": "A", "short": "", "long_weight": 0.5, "weight": 0.5, "vol": 0.1}]}
+    out = portfolio.performance([record], {"A": [100, 110, 99, 99]}, calendar)
+    assert out["drawdowns"][1] == pytest.approx(0.1 / (0.1 * math.sqrt(22 / 261)))
+    lines = ideas.view_lines(record | {"views": [view(1, "A") | {"weight": 0.5}]}, [], out, "2026-12-29", 2)
+    assert any("DRAWDOWN ALERT for idea 1: it is 3.4 SD" in line for line in lines)
+    assert not any("ALERT" in line for line in ideas.view_lines(record | {"views": [view(1, "A") | {"weight": 0.5}]}, [], out, "2026-12-29", 4))
+
+
+def test_conviction_cannot_rise_in_a_drawdown():
+    last = {"views": [view(1, "A") | {"conviction": 2}, view(2, "B") | {"conviction": 2}]}
+    views, _, _ = ideas.apply(answer([{"idea": 1, "conviction": 5}, {"idea": 2, "conviction": 5}]), last, [], WEEKLY, NAMES, 3, "2026-12-29", {1})
+    assert [(v["conviction"], v["challenge"]) for v in views] == [(2, "against"), (5, "")]
+
+
+def test_rate_sources_are_read():
+    assert carry.parse_sofr({"refRates": [{"effectiveDate": "2026-12-24", "percentRate": 4.22}]}) == {"2026-12-24": 4.22}
+    body = {"Data": {"row": [{"rowText": "Other", "columns": []}, {"rowText": "SORA", "columns": [{"key": "2026 Nov", "value": "1.39"}]}]}}
+    assert carry.parse_singstat(body, "SORA") == {"2026-12-01": 1.39}
+    text = "FREQ,REF_AREA,TIME_PERIOD,OBS_VALUE\nD,XM,2026-12-23,2.0\nD,XM,2026-12-24,NaN\nD,US,2026-12-23,4.1\n"
+    assert carry.parse_bis(text, {"EUR": "XM"}) == {"EUR": {"2026-12-23": 2.0}}
+    chart = {"meta": {"exchangeTimezoneName": "America/New_York"}, "events": {"dividends": {"1": {"amount": 0.326, "date": 1797604200}}}}
+    assert carry.parse_dividends(chart) == {"2026-12-18": 0.326}
+
+
+def test_missing_rates_are_named():
+    assert carry.missing({"rates": {"SGD": {}, "TWD": {}}}, ["TLT", "TWDSGD", "AUDSGD"]) == ["AUD", "USD"]
+
+
+def test_every_currency_has_a_rate_source():
+    config = json.loads((ROOT / "config/carry.json").read_text())
+    listed = {a["symbol"][:3] for _, a in assets(load_config()) if a["symbol"].endswith("SGD")}
+    assert listed == {"USD", *config["bis"], *config["fixed"]}

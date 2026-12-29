@@ -64,9 +64,9 @@ class Client:
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "Mozilla/5.0"  # it refuses unknown programs
 
-    def chart(self, symbol: str, period: str) -> dict:
+    def chart(self, symbol: str, period: str, **options) -> dict:
         for wait in (3, 10, None):
-            response = self.session.get(URL + requests.utils.quote(symbol), params={"range": period, "interval": "1d"}, timeout=40)
+            response = self.session.get(URL + requests.utils.quote(symbol), params={"range": period, "interval": "1d", **options}, timeout=40)
             if response.status_code != 429 or wait is None:
                 break
             time.sleep(wait)
