@@ -47,7 +47,7 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | News | `python -m pipeline.news` | `site/data/news.json` |
 | Econ | `python -m pipeline.macro` | `data/macro.json`, `site/data/macro.json` and one history file per line |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
-| AI ideas | `python -m pipeline.ideas` | `data/portfolio/days.json`, three CSV files beside it, and `site/data/ideas.json` |
+| AI Portfolio | `python -m pipeline.ideas` | `data/portfolio/days.json`, three CSV files beside it, and `site/data/ideas.json` |
 | Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |
 
 Prices come from Twelve Data, whose free plan is for personal use only. Local indices and futures come from Yahoo Finance's
@@ -97,7 +97,7 @@ briefing is stored in `data/summaries` and written only once, so more runs do no
    everything with the new one. Nothing is downloaded again.
 4. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
 
-## Econ tab and futures positioning
+## Econs tab and futures positioning
 
 `pipeline/macro.py` reads four free sources that need no key. If one fails, its stored figures stay up with their own date.
 The maturities, inflation measures and futures contracts are listed in `config/macro.json`.
@@ -114,7 +114,7 @@ The maturities, inflation measures and futures contracts are listed in `config/m
 - **Rate expectations** cover the average rate over a quarter, not a single Fed meeting.
 - The Atlanta Fed and Cleveland Fed data are for personal, noncommercial use.
 
-## AI ideas
+## AI Portfolio
 
 `pipeline/ideas.py` asks Claude once for every weekday. It first decides whether each open view still holds, then adds new ones if any
 are compelling. It reads the Markets, Insights and Econ figures, the briefings of the past month, the latest headlines, and

@@ -34,8 +34,8 @@ h1 { font-size: 18px; line-height: 1.25; font-weight: 700; }
 #asof { color: var(--muted); font-size: 13px; }
 .tabs { display: flex; gap: clamp(8px, 3.4vw, 22px); margin-top: 4px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
 .tabs::-webkit-scrollbar { display: none; }
-@media (max-width: 429px) { .tabs { justify-content: space-between; font-size: 14px; } }
-@media (max-width: 374px) { .tabs { gap: 6px; font-size: 13px; } }
+@media (max-width: 429px) { .tabs { gap: 6px; justify-content: space-between; font-size: 13.5px; } }
+@media (max-width: 374px) { .tabs { font-size: 12.5px; } }
 .tabs button { min-height: 44px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
 .tabs [aria-selected="true"] { color: var(--ink); border-color: var(--ink); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; scrollbar-width: none; }
@@ -250,7 +250,7 @@ i.hike { background: rgb(var(--hot)); }
 .watch { margin: 6px 0 0; padding-left: 20px; }
 .watch li + li { margin-top: 8px; }
 
-/* AI ideas */
+/* AI portfolio */
 #ideas .block p + p { margin-top: 8px; }
 #ideas .block h3 { margin-top: 20px; font-size: 15px; }
 #ideas .views .c-conviction { width: 72px; }

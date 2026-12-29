@@ -1,5 +1,5 @@
 "use strict";
-/* The Econ tab, and the positioning and volume views on the Insights tab. Uses the helpers in app.js,
+/* The Econs tab, and the positioning and volume views on the Insights tab. Uses the helpers in app.js,
    which loads after this file. */
 
 const CURVE_ROWS = ["3M", "1Y", "2Y", "5Y", "10Y", "30Y", "2s10s", "3m10s", "real10", "breakeven"];

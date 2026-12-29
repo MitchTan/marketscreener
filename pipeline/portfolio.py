@@ -1,4 +1,4 @@
-"""The arithmetic behind the AI ideas: volatility, risk weights and performance.
+"""The arithmetic behind the AI portfolio: volatility, risk weights and performance.
 
 A view is a long leg, a short leg, or both. In a long-short view the long leg is multiplied by
 vol(short) / vol(long), so that both legs are equally volatile, and the view's return is
