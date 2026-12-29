@@ -128,13 +128,19 @@ their sizes change.
 - **Volatility** is the standard deviation of 5-day returns over the last year, taken on each of 261 weekdays, times the square root of 52.
 - **Long-short views.** The long leg is multiplied by vol(short) / vol(long), which makes both legs equally volatile. The view's volatility
   is that of the scaled long return less the short return. The same ratio is kept in the weights.
-- **Weights** form an equal risk contribution portfolio, using the covariance of the views' weekly returns, scaled to 10% expected volatility a
-  year on a fixed notional of US$100,000. All three are set in `config/ideas.json`. Longs plus shorts, after netting
+- **Weights** form an equal risk contribution portfolio, using the covariance of the views' weekly returns, with every
+  correlation shrunk by 25% towards zero, scaled to 10% expected volatility a
+  year on a fixed notional of US$100,000. These are set in `config/ideas.json`. Longs plus shorts, after netting
   each asset across views, are capped at 2x the notional. When the cap applies, expected volatility is below 10%. Conviction does not change them. An asset in several views gets the sum of its weights.
 - **Timing.** Weights dated D use the close before D and are traded at the close of D, so their first return is that of the next day.
   When New York is closed on D, they wait for the next open day.
-- **Performance** is each day's weights times that day's price returns on the same notional, added up and not compounded, before costs, dividends and interest. FX returns are against SGD
+- **Performance** is each day's weights times that day's price returns on the same notional, added up and not compounded, plus dividends and interest. FX returns are against SGD
   and fund returns are in USD.
+- **Dividends and interest** are explained in `pipeline/carry.py`. Long funds pay the US overnight rate and short funds earn it. A long currency earns
+  its own policy rate less the Singapore rate. Policy rates only approximate what currency forwards charge, above all for restricted currencies such
+  as the won, rupee and rupiah. Fees are left out. **Taiwan's rate is fixed in `config/carry.json` and needs an update when it changes.**
+- **Drawdowns.** When a view is 2 SD of its one-month return below its best point, Claude must argue against it before it may
+  keep it, and its conviction cannot rise.
 
 Every day is stored as it was published, from the first run on. There is no backfill. `data/portfolio` in the unpacked store, and the buttons at the
 bottom of the tab, give three tables: `views.csv` (one row per view and day, with `long_asset`, `short_asset`, conviction, volatilities, ratio and

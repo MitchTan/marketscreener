@@ -11,7 +11,7 @@ const assetName = (symbol) => bySymbol[symbol]?.label ?? bySymbol[symbol]?.name 
 const paragraphs = (text) => text.split(/\n+/).filter(Boolean).map((part) => el("p", {}, part));
 
 function viewRow(view) {
-  const tag = { new: "New", changed: "Conviction changed" }[view.status];
+  const tag = ideas.alerts.includes(view.idea) ? "In drawdown" : { new: "New", changed: "Conviction changed" }[view.status];
   return el("tr", { onclick: () => openView(view) },
     el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, `${view.idea}. ${view.name}`, tag && el("span", { class: "tag" }, tag), el("small", {}, view.reason))),
     el("td", { class: "move" }, [view.long, view.short].filter(Boolean).map((symbol) => el("div", { class: "ticker" }, symbol))),
@@ -22,10 +22,11 @@ function openView(view) {
   openChartSheet(`${view.idea}. ${view.name}`, `Opened ${day(view.opened)} \u00b7 conviction ${view.conviction} out of 5`,
     el("p", { class: "lead-in" }, view.reason),
     view.status !== "new" && view.change && el("p", {}, el("strong", {}, "Latest review: "), view.change),
+    view.challenge && el("p", {}, el("strong", {}, "Case against: "), view.challenge),
     paragraphs(view.commentary),
     el("p", {}, el("strong", {}, "Wrong if: "), view.wrong_if),
     statsTable(["Position", "Ticker", "Amount"], [view.long && ["Long", view.long, size(view.long_weight)], view.short && ["Short", view.short, size(view.short_weight)]].filter(Boolean)),
-    el("p", { class: "muted small" }, result === undefined ? "No result yet. The first return is that of the day after the view is traded." : `Result since it opened: ${dollars(result)}.`),
+    el("p", { class: "muted small" }, result === undefined ? "No result yet. The first return is that of the day after the view is traded." : `Result since it opened: ${dollars(result)}. It is ${ideas.drawdowns[view.idea].toFixed(1)} SD below its best point.`),
     view.sources.length > 0 && [el("h3", {}, "Sources"), el("ul", { class: "stories" }, view.sources.map((item) => el("li", {},
       el("a", { href: safeLink(item.link), target: "_blank", rel: "noopener noreferrer" }, el("span", { class: "t" }, item.title),
         el("small", {}, [item.source, item.time && day(item.time.slice(0, 10))].filter(Boolean).join(" \u00b7 "))))))]);
@@ -94,11 +95,12 @@ function sizingTable() {
 }
 
 function performancePart() {
-  const { dates, profit, share: total } = ideas.performance;
+  const { dates, profit, parts, share: total } = ideas.performance;
   if (dates.length < 2) {
     return el("p", {}, "The first return comes from the day after the first weights are traded, so this chart starts once that day has closed.");
   }
-  return bigChart(profit, dates, { name: "Portfolio profit", tone: "", format: dollars, zero: true, text: `Since ${day(dates[0], { year: "numeric" })}: ${dollars(profit.at(-1))}, or ${pct(total, 2)} of ${plainDollars(ideas.notional)}` });
+  return [bigChart(profit, dates, { name: "Portfolio profit", tone: "", format: dollars, zero: true, text: `Since ${day(dates[0], { year: "numeric" })}: ${dollars(profit.at(-1))}, or ${pct(total, 2)} of ${plainDollars(ideas.notional)}` }),
+    el("p", { class: "small" }, `Price moves ${dollars(parts.price)}, dividends ${dollars(parts.dividends)}, interest ${dollars(parts.interest)}.${ideas.missing_rates?.length ? ` Interest on ${ideas.missing_rates.join(", ")} is not counted yet because the source could not be read.` : ""}`)];
 }
 
 async function download(name, button) {
@@ -136,9 +138,9 @@ function renderIdeas() {
         : el("p", {}, "No view is compelling enough today, so the portfolio is empty."),
       removed.length > 0 && [el("h3", {}, "Removed in this review"), removed.map((item) => el("p", { class: "gone" }, el("strong", {}, `${item.idea}. ${item.name}. `), item.change))]),
     block(el("h2", {}, "Performance"), performancePart(),
-      el("p", { class: "muted small" }, "Weights are traded at the close of their date and earn from the next day. Daily results are added up, not compounded. Before trading costs, dividends and interest.")),
+      el("p", { class: "muted small" }, "Weights are traded at the close of their date and earn from the next day. Daily results are added up, not compounded. Includes dividends and the interest paid or earned to hold each position, but not trading or borrowing fees.")),
     views.length ? block(el("h2", {}, "How the views are sized"),
-      el("p", { class: "muted small" }, `Equal risk weights (ERC) add up to 100% and give every view the same share of risk. They are then multiplied by ${ideas.scale.toFixed(2)}${ideas.capped ? `, the most the ${ideas.max_leverage}x cap allows` : ` to reach ${share(ideas.target_vol, 0)} volatility`}. In a long-short view, size is the short side, and the long side is the ratio times that, so both sides are equally volatile. Conviction does not change the size.`),
+      el("p", { class: "muted small" }, `Equal risk weights (ERC) add up to 100% and give every view the same share of risk. Correlations are shrunk by 25% first. They are then multiplied by ${ideas.scale.toFixed(2)}${ideas.capped ? `, the most the ${ideas.max_leverage}x cap allows` : ` to reach ${share(ideas.target_vol, 0)} volatility`}. In a long-short view, size is the short side, and the long side is the ratio times that, so both sides are equally volatile. Conviction does not change the size.`),
       sizingTable()) : "",
     block(el("h2", {}, "Weights over time"),
       ideas.timeline.dates.length === 1 && el("p", { class: "muted small" }, "Weights are stored from today on, so the lines start from the second day."),

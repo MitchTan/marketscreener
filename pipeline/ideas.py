@@ -22,7 +22,7 @@ import anthropic
 import requests
 from pydantic import BaseModel, ValidationError
 
-from . import portfolio
+from . import carry, portfolio
 from .common import RELEASES, ROOT, SITE_DATA, SITE_HISTORY, SUMMARIES, USER_AGENT, assets, load_config, read_json, series_symbols, write_json
 from .context import market_context, number_headlines
 from .days import weekdays
@@ -60,6 +60,9 @@ loss alone is no reason to drop a view, and a gain alone is no reason to keep on
 compelling view has a clear driver that can last beyond today's news, evidence from more than one kind of data here (for \
 example news, price moves, positioning, yields), and a reason why the market has not fully priced it. Do not add a view that repeats the \
 risk of an open one, and do not chase a move only because it was large.
+A view marked DRAWDOWN ALERT has fallen far below its best point, so be critical of it and do not defend your earlier words. Write the strongest case \
+against it in challenge first, using what has happened since it opened. Then ask whether you would open it today, at this price, \
+if you had never held it. Keep it only if this week's evidence supports it. Otherwise set holds to false. Its conviction may not go up.
 3. positioning: last, a commentary on the whole portfolio as it now stands, in 2 or 3 short paragraphs of at most 170 words \
 in total. Say what the portfolio is positioned for, how the views fit together or offset each other, what changed today, and what would hurt it most.
 
@@ -70,6 +73,7 @@ Fields of a view:
 - wrong_if: one sentence on what would show that the view is wrong, something that can be observed.
 - conviction: 1 to 5, where 1 is lowest and 5 is highest. Keep 5 for rare cases with strong evidence from several sources.
 - source_ids: numbers of the headlines that support it.
+- challenge, in reviews only: for a view marked DRAWDOWN ALERT, the strongest case against it in 2 or 3 sentences. Leave it empty for other views.
 - change, in reviews only: one sentence on what has changed since the last review, or why the view goes.
 
 Rules:
@@ -84,6 +88,7 @@ Currency views are long only against SGD: put the currency in long and leave sho
 
 class Review(BaseModel):
     idea: int
+    challenge: str
     change: str
     holds: bool
     reason: str
@@ -208,13 +213,16 @@ def pattern_lines(screen: dict, closes: dict, weekly: dict) -> list[str]:
     return lines
 
 
-def view_lines(last: dict | None, records: list[dict], results: dict[int, float], today: str) -> list[str]:
+def view_lines(last: dict | None, records: list[dict], results: dict, today: str, limit: float) -> list[str]:
     if not last or not last["views"]:
         lines = ["## Open views", "None. The portfolio is empty, so reviews is an empty list."]
     else:
         lines = [f"## Open views, last reviewed for {last['date']}"]
         for view in last["views"]:
-            result = f"{results[view['idea']] / last['notional'] * 100:+.2f}% of capital" if view["idea"] in results else "none yet"
+            result = f"{results['ideas'][view['idea']] / last['notional'] * 100:+.2f}% of capital" if view["idea"] in results["ideas"] else "none yet"
+            fall = results["drawdowns"].get(view["idea"], 0.0)
+            if fall >= limit:
+                lines.append(f"DRAWDOWN ALERT for idea {view['idea']}: it is {fall:.1f} SD of its one-month return below its best point.")
             lines += [f"Idea {view['idea']}: {view['name']} (long {view['long'] or 'nothing'}, short {view['short'] or 'nothing'}). Opened {view['opened']}. "
                       f"Result so far {result}. Conviction {view['conviction']} of 5. Size {view['weight'] * 100:.0f}% of capital.",
                       f"Reason: {view['reason']}", f"Commentary: {view['commentary']}", f"Wrong if: {view['wrong_if']}"]
@@ -254,7 +262,7 @@ def cited(ids: list[int], headlines: list[dict]) -> list[dict]:
     return [{k: headlines[i][k] for k in ("title", "link", "source", "time")} for i in dict.fromkeys(ids) if 0 <= i < len(headlines)]
 
 
-def apply(answer: Recommendation, last: dict | None, headlines: list[dict], weekly: dict, names: dict[str, str], next_id: int, day: str) -> tuple[list[dict], list[dict], int]:
+def apply(answer: Recommendation, last: dict | None, headlines: list[dict], weekly: dict, names: dict[str, str], next_id: int, day: str, alerts: set[int] = frozenset()) -> tuple[list[dict], list[dict], int]:
     """The views that stay and the new ones, the removed ones, and the next idea number."""
     reviews, views, removed = {review.idea: review for review in answer.reviews}, [], []
     for old in last["views"] if last else []:
@@ -267,7 +275,10 @@ def apply(answer: Recommendation, last: dict | None, headlines: list[dict], week
         view = dict(old) | {"status": "new" if old["opened"] == day else "kept"}
         if review:
             view |= {k: getattr(review, k) for k in ("change", "reason", "commentary", "wrong_if", "conviction")}
-            view["status"] = "new" if old["opened"] == day else "kept" if review.conviction == old["conviction"] else "changed"
+            view["challenge"] = review.challenge if old["idea"] in alerts else ""
+            if old["idea"] in alerts:
+                view["conviction"] = min(view["conviction"], old["conviction"])
+            view["status"] = "new" if old["opened"] == day else "kept" if view["conviction"] == old["conviction"] else "changed"
             view["sources"] = cited(review.source_ids, headlines) or old["sources"]
         else:
             print(f"Idea {old['idea']} was not reviewed, so it stays as it was")
@@ -285,7 +296,7 @@ def apply(answer: Recommendation, last: dict | None, headlines: list[dict], week
             print(f"New idea not used: {problem}")
             continue
         views.append({"idea": next_id, "opened": day, "status": "new", "long": long, "short": short, "name": view_name(long, short, names),
-                      "change": "", "sources": cited(idea.source_ids, headlines)}
+                      "change": "", "challenge": "", "sources": cited(idea.source_ids, headlines)}
                      | {k: getattr(idea, k) for k in ("reason", "commentary", "wrong_if", "conviction")})
         next_id += 1
     return views, removed, next_id
@@ -296,7 +307,7 @@ def carried(last: dict, weekly: dict) -> tuple[list[dict], list[dict]]:
     priced = [v for v in last["views"] if all(symbol in weekly for symbol in (v["long"], v["short"]) if symbol)]
     kept = [v for v in priced if not breaks_currency_rule(v)]
     gone = [{"idea": v["idea"], "name": v["name"], "opened": v["opened"], "change": CURRENCY_RULE if v in priced else NO_PRICES} for v in last["views"] if v not in kept]
-    return [dict(v) | {"status": "kept", "change": ""} for v in kept], gone
+    return [dict(v) | {"status": "kept", "change": "", "challenge": ""} for v in kept], gone
 
 
 # ---- Output
@@ -321,8 +332,8 @@ def tables(records: list[dict], results: dict) -> dict[str, str]:
                                        *("" if v[leg] is None else round(v[leg] * r["notional"], 2) for leg in ("long_weight", "short_weight"))]
                                       for r in records for v in r["views"]]),
         "weights": table(["date", "asset", "weight", "amount", "notional", "target_vol", "expected_vol", "scale"], [[r["date"], symbol, weight, r["amounts"][symbol], r["notional"], r["target_vol"], r["vol"], r["scale"]] for r in records for symbol, weight in r["weights"].items()]),
-        "performance": table(["date", "weights_date", "return", "profit", "cumulative_return", "cumulative_profit"],
-                             [[row["date"], row["weights_date"], f"{row['return']:.8f}", f"{row['profit']:.2f}", f"{row['total_return']:.8f}", f"{row['total_profit']:.2f}"] for row in results["rows"]]),
+        "performance": table(["date", "weights_date", "return", "profit", "price_profit", "dividends", "interest", "cumulative_return", "cumulative_profit"],
+                             [[row["date"], row["weights_date"], f"{row['return']:.8f}", *(f"{row[k]:.2f}" for k in ("profit", "price", "dividends", "interest")), f"{row['total_return']:.8f}", f"{row['total_profit']:.2f}"] for row in results["rows"]]),
     }
 
 
@@ -331,9 +342,11 @@ def for_page(records: list[dict], results: dict) -> dict:
     symbols = list(dict.fromkeys([*last["weights"], *(s for r in reversed(records) for s in r["weights"])]))
     return last | {
         "results": {str(v["idea"]): round(results["ideas"][v["idea"]], 2) for v in last["views"] if v["idea"] in results["ideas"]},
+        "drawdowns": {str(v["idea"]): round(results["drawdowns"].get(v["idea"], 0.0), 1) for v in last["views"]},
         "timeline": {"dates": [r["date"] for r in records], "amounts": {s: [round(r["amounts"].get(s, 0.0)) for r in records] for s in symbols}},
         "performance": {"dates": [row["date"] for row in results["rows"]], "profit": [round(row["total_profit"], 2) for row in results["rows"]],
-                        "share": round(results["rows"][-1]["total_return"] * 100, 3) if results["rows"] else None},
+                        "share": round(results["rows"][-1]["total_return"] * 100, 3) if results["rows"] else None,
+                        "parts": {part: round(value, 2) for part, value in results["totals"].items()}},
     }
 
 
@@ -350,8 +363,13 @@ def main() -> None:
     store = read_json(STORE, {"next_id": 1, "days": []})
     records = store["days"]
     last = records[-1] if records else None
+    settings = read_json(ROOT / "config" / "ideas.json")
+    held = sorted({symbol for record in records for symbol in record["weights"]})
+    rates = carry.update(held, now.date())
+    income = carry.income(rates, closes, calendar)
     if review_due(last, as_of, now):
-        results = portfolio.performance(records, closes, calendar)["ideas"]
+        results = portfolio.performance(records, closes, calendar, income)
+        alerts = {idea for idea, fall in results["drawdowns"].items() if fall >= settings["drawdown_sd"]}
         record = None
         if os.environ.get("ANTHROPIC_API_KEY"):
             try:
@@ -359,11 +377,11 @@ def main() -> None:
                 # The briefing already sums these stories up, so their titles are enough here.
                 news["top"] = [{k: v for k, v in item.items() if k != "summary"} for item in news.get("top", [])][:TOP_STORIES]
                 headlines = merge_headlines(number_headlines(screen, news, 2), theme_headlines(now))
-                prompt = "\n".join([f"Today is {day}. The weights will be traded at today's close.", "", *view_lines(last, records, results, day),
+                prompt = "\n".join([f"Today is {day}. The weights will be traded at today's close.", "", *view_lines(last, records, results, day, settings["drawdown_sd"]),
                                     *briefing_lines(read_json(SITE_DATA / "summary.json")), *pattern_lines(screen, closes, weekly), "",
                                     market_context(screen, headlines, read_json(SITE_DATA / "macro.json"), read_json(RELEASES), now)])
                 answer, model = ask_claude(prompt)
-                views, removed, store["next_id"] = apply(answer, last, headlines, weekly, names, store["next_id"], day)
+                views, removed, store["next_id"] = apply(answer, last, headlines, weekly, names, store["next_id"], day, alerts)
                 record = {"by": "claude", "model": model, "commentary": answer.positioning}
             except (anthropic.APIError, ValidationError, ValueError, RuntimeError) as exc:
                 print(f"Ideas: Claude could not be asked, {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
@@ -374,19 +392,20 @@ def main() -> None:
             if last and last["date"] == day:  # a second look on the same day replaces the first
                 removed = [item for item in last["removed"] if item["opened"] != day] + [item for item in removed if item["opened"] != day]
                 records.pop()
-            settings = read_json(ROOT / "config" / "ideas.json")
-            sizes = portfolio.size(views, weekly, settings["target_vol"], settings["notional"], settings["max_leverage"])
+            sizes = portfolio.size(views, weekly, settings["target_vol"], settings["notional"], settings["max_leverage"], settings["correlation_shrink"])
             records.append({"date": day, "data_date": as_of, "generated_at": now.isoformat(timespec="seconds")} | record | {"views": views, "removed": removed} | sizes)
             write_json(STORE, store)
     if not records:
         print("Ideas: none yet")
         return
-    results = portfolio.performance(records, closes, calendar)
+    results = portfolio.performance(records, closes, calendar, income)
     texts = tables(records, results)
     for name, text in texts.items():
         (FOLDER / f"{name}.csv").write_text(text)
     write_json(SITE_HISTORY / "ideas-data.json", texts)
-    write_json(SITE_DATA / "ideas.json", for_page(records, results))
+    write_json(SITE_DATA / "ideas.json", for_page(records, results) | {
+        "alerts": [view["idea"] for view in records[-1]["views"] if results["drawdowns"].get(view["idea"], 0.0) >= settings["drawdown_sd"]],
+        "missing_rates": carry.missing(rates, list(records[-1]["weights"]))})
     print(f"Ideas for {records[-1]['date']}: {len(records[-1]['views'])} views, {records[-1]['by']}, {len(records)} days stored")
 
 

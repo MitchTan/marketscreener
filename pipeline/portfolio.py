@@ -16,6 +16,7 @@ from .days import us_open
 
 WEEK = 5  # weekdays
 YEAR = 261  # weekdays
+MONTH = 22  # weekdays
 MIN_SAMPLE = 200
 ANNUAL = 52
 
@@ -44,8 +45,10 @@ def measure(view: dict, weekly: dict[str, list[float]]) -> dict:
     return {"long_vol": long_vol, "short_vol": short_vol, "multiplier": multiplier, "vol": annual_vol(returns), "returns": returns}
 
 
-def covariance(series: list[list[float]]) -> list[list[float]]:
-    return [[statistics.covariance(a, b) * ANNUAL for b in series] for a in series]
+def covariance(series: list[list[float]], shrink: float = 0.0) -> list[list[float]]:
+    """Annualised. shrink pulls every correlation that far towards zero, because a year of data overstates how
+    reliably views offset each other."""
+    return [[statistics.covariance(a, b) * ANNUAL * (1 if i == j else 1 - shrink) for j, b in enumerate(series)] for i, a in enumerate(series)]
 
 
 def erc(cov: list[list[float]]) -> list[float]:
@@ -67,17 +70,17 @@ def erc(cov: list[list[float]]) -> list[float]:
     return [value / total for value in x]
 
 
-def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, notional: float, max_leverage: float) -> dict:
+def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, notional: float, max_leverage: float, shrink: float = 0.0) -> dict:
     """Fill in each view's risk figures and weights. Returns the asset weights and portfolio figures.
 
     Weights are shares of the notional. scale is what the ERC weights are multiplied by to reach the target,
     or less if longs plus shorts, after netting each asset across views, would exceed max_leverage times the notional.
     """
-    figures = {"notional": notional, "target_vol": target_vol, "max_leverage": max_leverage}
+    figures = {"notional": notional, "target_vol": target_vol, "max_leverage": max_leverage, "correlation_shrink": shrink}
     if not views:
         return figures | {"weights": {}, "amounts": {}, "vol": 0.0, "scale": 0.0, "capped": False, "gross": 0.0, "net": 0.0}
     measured = [measure(view, weekly) for view in views]
-    cov = covariance([m["returns"] for m in measured])
+    cov = covariance([m["returns"] for m in measured], shrink)
     shares = erc(cov)
     total = math.sqrt(sum(a * b * cov[i][j] for i, a in enumerate(shares) for j, b in enumerate(shares)))
     exposure: dict[str, float] = {}
@@ -114,26 +117,44 @@ def traded_on(records: list[dict], calendar: list[date]) -> dict[date, dict]:
     return out
 
 
-def performance(records: list[dict], closes: dict[str, list[float | None]], calendar: list[date]) -> dict:
+def performance(records: list[dict], closes: dict[str, list[float | None]], calendar: list[date], income=None) -> dict:
     """Daily profit of the published weights on the fixed notional, so days are added up and not compounded.
-    Before costs, dividends and interest. ideas holds each view's profit since it opened."""
-    trades = traded_on(records, calendar)
-    held, total, share, rows, ideas = None, 0.0, 0.0, [], {}
 
-    def move(symbol: str, i: int) -> float:
+    income(asset, i) gives the dividends and net interest of a long position on day i. Trading costs are left out.
+    ideas holds each view's profit since it opened, and drawdowns how far each is below its best point so far, in SDs
+    of its one-month return."""
+    trades = traded_on(records, calendar)
+    held, rows, ideas, drawdowns = None, [], {}, {}
+    totals, paths = {"price": 0.0, "dividends": 0.0, "interest": 0.0}, {}
+
+    def earned(symbol: str, i: int) -> tuple[float, float, float]:
         series = closes.get(symbol)
         now, before = (series[i], series[i - 1]) if series else (None, None)
-        return now / before - 1 if now and before else 0.0
+        if not (now and before):
+            return 0.0, 0.0, 0.0
+        return now / before - 1, *(income(symbol, i) if income else (0.0, 0.0))
+
+    def row(day: date, made: dict) -> dict:
+        profit = {part: value * (held["notional"] if held else 0) for part, value in made.items()}
+        for part, value in profit.items():
+            totals[part] += value
+        share = sum(made.values())
+        return {"date": day.isoformat(), "weights_date": held["date"] if held else "", "return": share, "profit": sum(profit.values()), **profit,
+                "total_return": share + (rows[-1]["total_return"] if rows else 0.0), "total_profit": sum(totals.values())}
 
     for i, day in enumerate(calendar):
         if held:
-            earned = sum(weight * move(symbol, i) for symbol, weight in held["weights"].items())
-            share, total = share + earned, total + earned * held["notional"]
-            rows.append({"date": day.isoformat(), "weights_date": held["date"], "return": earned, "profit": earned * held["notional"], "total_return": share, "total_profit": total})
+            parts = {symbol: earned(symbol, i) for symbol in held["weights"]}
+            rows.append(row(day, {name: sum(weight * parts[symbol][k] for symbol, weight in held["weights"].items()) for k, name in enumerate(totals)}))
             for view in held["views"]:
-                gain = sum(view[f"{leg}_weight"] * move(view[leg], i) for leg in ("long", "short") if view[leg])
-                ideas[view["idea"]] = ideas.get(view["idea"], 0.0) + gain * held["notional"]
+                idea = view["idea"]
+                gain = sum(view[f"{leg}_weight"] * sum(parts.get(view[leg]) or earned(view[leg], i)) for leg in ("long", "short") if view[leg])
+                ideas[idea] = ideas.get(idea, 0.0) + gain * held["notional"]
+                now, best = paths.get(idea, (0.0, 0.0))
+                now += gain / view["weight"]
+                paths[idea] = now, max(best, now)
+                drawdowns[idea] = (paths[idea][1] - now) / (view["vol"] * math.sqrt(MONTH / YEAR))
         elif day in trades:
-            rows.append({"date": day.isoformat(), "weights_date": "", "return": 0.0, "profit": 0.0, "total_return": 0.0, "total_profit": 0.0})
+            rows.append(row(day, dict.fromkeys(totals, 0.0)))
         held = trades.get(day, held)
-    return {"rows": rows, "ideas": ideas}
+    return {"rows": rows, "ideas": ideas, "drawdowns": drawdowns, "totals": totals}
