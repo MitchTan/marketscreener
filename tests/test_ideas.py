@@ -97,6 +97,7 @@ def test_a_day_is_reviewed_once_and_a_monday_twice():
     at = lambda text: datetime.fromisoformat(text + "+00:00")
     last = {"date": "2026-12-28", "data_date": "2026-12-25", "by": "claude", "generated_at": "2026-12-25T23:00:00+00:00"}  # Saturday in Singapore
     assert not ideas.review_due(last, "2026-12-25", at("2026-12-26T23:00"))
+    assert not ideas.review_due(last, "2026-12-25", at("2026-12-27T18:23"))  # the weekend briefing is not written yet
     assert ideas.review_due(last, "2026-12-25", at("2026-12-27T22:30"))  # Monday morning
     assert not ideas.review_due(last | {"generated_at": "2026-12-27T22:30:00+00:00"}, "2026-12-25", at("2026-12-28T06:00"))
     assert not ideas.review_due(last, "2026-12-25", at("2026-12-28T21:30"))  # Monday's close is not in yet

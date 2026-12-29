@@ -1,4 +1,4 @@
-"""Step 3: collect recent headlines for each asset from Google News RSS."""
+"""Step 3: collect recent headlines for each asset from Google News RSS, and the top stories from publishers."""
 import re
 import sys
 import time
@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 import requests
 
 from .common import SITE_DATA, USER_AGENT, assets, load_config, read_json, write_json
+from .stories import top_stories
 
 PER_ASSET = 6
 MAX_AGE_DAYS = 4
@@ -57,7 +58,8 @@ def fetch(session: requests.Session, query: str, days: int = MAX_AGE_DAYS) -> by
 
 def main() -> None:
     path = SITE_DATA / "news.json"
-    previous = read_json(path, {"assets": {}})["assets"]
+    stored = read_json(path, {"assets": {}})
+    previous = stored["assets"]
     now = datetime.now(timezone.utc)
     session = requests.Session()
     session.headers["User-Agent"] = USER_AGENT
@@ -70,7 +72,7 @@ def main() -> None:
             out[asset["symbol"]] = previous.get(asset["symbol"], [])
             print(f"{asset['symbol']}: {exc}", file=sys.stderr)
         time.sleep(0.2)
-    write_json(path, {"generated_at": now.isoformat(timespec="seconds"), "assets": out})
+    write_json(path, {"generated_at": now.isoformat(timespec="seconds"), "assets": out, "top": top_stories(session, now, stored.get("top", []))})
     print(f"News: {len(out) - failed} of {len(out)} assets updated")
 
 

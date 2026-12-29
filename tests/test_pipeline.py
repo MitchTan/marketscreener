@@ -134,8 +134,8 @@ def test_feed_drops_old_duplicate_and_unsafe_items():
 
 def test_briefing_drops_unknown_symbols_and_sources():
     scr = {"groups": [{"id": "g", "assets": [{"symbol": "SPY"}]}]}
-    heads = [{"title": "T", "link": "https://e.com", "source": "S", "symbol": "SPY"}]
-    draft = summary.Briefing(headline="h", overview="o", groups=[{"id": "zz", "text": "x"}], movers=[
+    heads = [{"title": "T", "link": "https://e.com", "source": "S", "symbol": "SPY", "time": "2026-12-24T01:00:00+00:00"}]
+    draft = summary.Briefing(headline="h", overview="o", stories=[{"title": "t", "text": "x", "source_ids": [0, 5]}], watch=["w"], groups=[{"id": "zz", "text": "x"}], movers=[
         {"symbol": "SPY", "note": "n", "source_ids": [0, 0, 9]}, {"symbol": "FAKE", "note": "n", "source_ids": []}])
     out = summary.clean(draft, scr, heads)
     assert out["groups"] == {}

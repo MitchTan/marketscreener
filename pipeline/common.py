@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PRICES = ROOT / "data" / "prices"
 HISTORY = ROOT / "data" / "history.json"
 EARLY = ROOT / "data" / "early.json"
+RELEASES = ROOT / "data" / "releases.json"
 SUMMARIES = ROOT / "data" / "summaries"
 SITE_DATA = ROOT / "site" / "data"
 SITE_HISTORY = SITE_DATA / "history"

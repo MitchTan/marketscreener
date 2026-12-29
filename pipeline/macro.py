@@ -13,11 +13,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import requests
 
-from .common import ROOT, SITE_DATA, SITE_HISTORY, USER_AGENT, read_json, write_json
+from .common import RELEASES, ROOT, SITE_DATA, SITE_HISTORY, USER_AGENT, read_json, write_json
 from .prices import last_complete_day
 
 STORE = ROOT / "data" / "macro.json"
-RELEASES = ROOT / "data" / "releases.json"
 TREASURY = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
 ATLANTA = ("https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/research-and-data/data/"
            "market-probability-tracker/mpt_histdata.xlsx")

@@ -4,7 +4,8 @@ const HORIZONS = [["1d", "1D", "1 day"], ["1w", "1W", "1 week"], ["1m", "1M", "1
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["markets", "briefing", "ideas", "insights", "news", "econ", "releases"];
 const WITH_CHIPS = ["markets", "insights", "news", "releases"];
-const BIG_MOVE = 1.5; // standard deviations
+const BIG_MOVE = 2; // standard deviations
+const INLINE_DAYS = 131; // weekdays in 6 months, for the small charts in the table
 const MEASURES = [["daily", "1-month correlation of daily moves", "1M daily"], ["weekly", "2-month correlation of weekly moves", "2M weekly"]];
 const RANGES = {
   "1M": [21, "1 month"], "3M": [63, "3 months"], "6M": [126, "6 months"], "1Y": [252, "1 year"],
@@ -150,23 +151,33 @@ function visibleGroups() {
   return screen.groups.filter((group) => state.group === "all" || group.id === state.group);
 }
 
+/* Each class can be seen two ways: funds or indices, SGD or USD. The choice is kept on the device. */
+const otherSide = JSON.parse(localStorage.getItem("other-side") ?? "{}");
+const shownAssets = (group) => (group.other && otherSide[group.id] ? group.other.assets : group.assets);
+function sideSwitch(group) {
+  return el("div", { class: "switch sides", role: "group", "aria-label": `${group.name}, shown as` }, group.other.names.map((name, i) => el("button", {
+    "aria-pressed": String(Boolean(otherSide[group.id]) === Boolean(i)),
+    onclick: () => { otherSide[group.id] = Boolean(i); localStorage.setItem("other-side", JSON.stringify(otherSide)); renderMarkets(); },
+  }, name)));
+}
 const isBigMover = (asset) => HORIZONS.some(([id]) => Math.abs(asset.moves[id].sd ?? 0) > BIG_MOVE);
 
 function renderMarkets() {
   const groups = visibleGroups();
-  const big = groups.flatMap((group) => group.assets).filter(isBigMover).length;
+  const big = groups.flatMap(shownAssets).filter(isBigMover).length;
   const filter = el("div", { class: "filter" },
     el("button", { "aria-pressed": String(state.bigOnly), onclick: () => { state.bigOnly = !state.bigOnly; renderMarkets(); } }, `Big movers (${big})`),
     el("span", {}, `Over ${BIG_MOVE} SD on 1D, 1W or 1M`));
-  const shown = state.bigOnly ? groups.filter((group) => group.assets.some(isBigMover)) : groups;
+  const shown = state.bigOnly ? groups.filter((group) => shownAssets(group).some(isBigMover)) : groups;
   const lead = el("button", { class: "lead", onclick: () => show("briefing") },
     el("span", {}, summary?.by === "claude" ? "AI briefing" : "Today"), summary?.headline ?? "");
-  const legend = el("p", { class: "muted small", style: "padding-top:10px" }, "Small figures are in SD (σ), and stronger colour means a more unusual move. Peak is the drop from the highest close, with its SD based on daily moves. The dashed line on each chart is the price a year ago.");
+  const legend = el("p", { class: "muted small", style: "padding-top:10px" }, "Small figures are in SD (σ), and stronger colour means a more unusual move. Peak is the drop from the highest close, with its SD based on daily moves. The dashed line on each chart is the price six months ago.");
   $("markets").replaceChildren(...(summary && state.group === "all" ? [lead] : []), filter, legend, ...shown.map(marketGroup),
     ...(shown.length ? [] : [el("p", { class: "group muted" }, "Nothing here moved that much.")]));
 }
 function marketGroup(group) {
-  const rows = group.assets.filter((asset) => !state.bigOnly || isBigMover(asset));
+  const flipped = group.other && otherSide[group.id];
+  const rows = shownAssets(group).filter((asset) => !state.bigOnly || isBigMover(asset));
   const digits = ["fx", "rates"].includes(group.id) ? 2 : 1; // their moves are small
   if (state.sort) {
     const key = (asset) => (state.sort === "rsi" ? asset.rsi : state.sort === "peak" ? asset.peak.pct : asset.moves[state.sort].sd ?? asset.moves[state.sort].pct) ?? 0;
@@ -178,13 +189,13 @@ function marketGroup(group) {
   }, el("button", { "aria-label": `Sort by ${long}`, onclick: () => sortBy(id) },
     label + (state.sort === id ? (state.descending ? " ↓" : " ↑") : ""))));
   return el("div", { class: "group" },
-    el("h2", {}, group.name), el("p", {}, group.note),
+    el("h2", {}, flipped && group.id === "fx" ? "FX vs USD" : group.name), group.other && sideSwitch(group), el("p", {}, `${flipped ? group.other.note : group.note}.`),
     el("table", { class: "screen" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Asset"), el("th", { scope: "col", class: "c-chart", style: "text-align:left" }, "1Y"), heads)),
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Asset"), el("th", { scope: "col", class: "c-chart", style: "text-align:left" }, "6M"), heads)),
       el("tbody", {}, rows.map((asset) => el("tr", { onclick: () => openSheet(asset.symbol) },
         el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, asset.label ?? asset.name,
-          el("small", {}, asset.symbol, volumeNote(asset) && ` ${volumeNote(asset)}`, asset.stale_from && ` ${day(asset.stale_from).replace(/ /g, "\u00a0")}`))),
-        el("td", {}, sparkline(asset.chart, trend(asset.chart)), miniAxis(screen.dates, true)),
+          el("small", {}, asset.code ?? asset.symbol, volumeNote(asset) && ` ${volumeNote(asset)}`, asset.stale_from && ` ${day(asset.stale_from).replace(/ /g, "\u00a0")}`))),
+        el("td", {}, sparkline(asset.chart.slice(-INLINE_DAYS), trend(asset.chart.slice(-INLINE_DAYS))), miniAxis(screen.dates.slice(-INLINE_DAYS), true)),
         HORIZONS.map(([id]) => moveCell(asset.moves[id], digits)),
         moveCell(asset.peak, 1, PEAK_SCALE), rsiCell(asset.rsi))))));
 }
@@ -205,30 +216,39 @@ function sortBy(id) {
   renderMarkets();
 }
 
-function stories(items, withSymbol) {
+/* In a briefing, a source shows when it was published, since "2h ago" would not say how it relates to the close. */
+const published = (iso) => `${inSingapore(iso, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} SGT`;
+function stories(items, { withSymbol, dated } = {}) {
   return el("ul", { class: "stories" }, items.map((item) => el("li", {},
     el("a", { href: safeLink(item.link), target: "_blank", rel: "noopener noreferrer" },
       el("span", { class: "t" }, item.title),
-      el("small", {}, [withSymbol && item.name, item.source, item.time && ago(item.time)].filter(Boolean).join(" · "))))));
+      el("small", {}, [withSymbol && item.name, item.source, item.time && (dated ? published(item.time) : ago(item.time))].filter(Boolean).join(" · "))))));
 }
 
 function renderBriefing() {
   if (!summary) return $("briefing").replaceChildren(el("p", { class: "notice" }, "There is no briefing yet."));
   const byClaude = summary.by === "claude";
-  const groups = screen.groups.filter((group) => summary.groups[group.id]);
+  const groups = screen.groups.filter((group) => summary.groups[group.id]), told = summary.stories ?? [];
+  const words = [summary.overview, ...told.map((story) => story.text), ...Object.values(summary.groups), ...summary.movers.map((mover) => mover.note)].join(" ").split(/\s+/).length;
+  const about = [summary.edition === "weekend" ? "Weekend edition" : "", `Prices at the close of ${day(summary.as_of, { weekday: "short" })}`,
+    summary.generated_at && `written ${published(summary.generated_at)}`, words > 400 && `${Math.round(words / 220)} min read`].filter(Boolean).join(" · ");
   $("briefing").replaceChildren(
     el("div", { class: "block" },
-      el("p", { class: "headline" }, summary.headline), el("p", {}, summary.overview),
-      el("p", { class: "muted small" }, `${byClaude ? "Written by AI from the day's moves and headlines. Check before relying on it." : "Listed by size of move. AI notes are not switched on."} Close of ${day(summary.as_of)}.`)),
-    groups.length ? el("div", { class: "block" }, groups.map((group) => [el("h3", { class: "small muted" }, group.name), el("p", { style: "margin-bottom:12px" }, summary.groups[group.id])])) : "",
+      el("p", { class: "muted small" }, about), el("p", { class: "headline" }, summary.headline), el("p", {}, summary.overview),
+      el("p", { class: "muted small" }, `${byClaude ? "Written by AI from the day's moves and headlines. Check before relying on it." : "Listed by size of move. AI notes are not switched on."}`)),
+    told.length ? el("div", { class: "block" }, el("h2", {}, "What happened"), told.map((story) => el("article", { class: "story" },
+      el("h3", {}, story.title), story.text.split(/\n+/).filter(Boolean).map((text) => el("p", {}, text)),
+      story.sources.length > 0 && el("details", {}, el("summary", {}, `Sources (${story.sources.length})`), stories(story.sources, { dated: true }))))) : "",
+    groups.length ? el("div", { class: "block" }, el("h2", {}, "By asset class"), groups.map((group) => [el("h3", { class: "small muted" }, group.name), el("p", { style: "margin-bottom:12px" }, summary.groups[group.id])])) : "",
     el("div", { class: "block" }, el("h2", {}, "Most unusual moves"),
       summary.movers.filter((mover) => bySymbol[mover.symbol]).map((mover) => {
         const asset = bySymbol[mover.symbol], move = asset.moves["1d"];
         return el("div", { class: "mover" },
           el("button", { "aria-haspopup": "dialog", onclick: () => openSheet(asset.symbol) }, el("span", {}, asset.name), el("span", {}, `${pct(move.pct)} · ${sd(move.sd)}`)),
           mover.note && el("p", {}, mover.note),
-          mover.sources.length > 0 && stories(mover.sources));
-      })));
+          mover.sources.length > 0 && stories(mover.sources, { dated: true }));
+      })),
+    summary.watch?.length ? el("div", { class: "block" }, el("h2", {}, "What to watch"), el("ul", { class: "watch" }, summary.watch.map((text) => el("li", {}, text)))) : "");
 }
 
 /* Top stories: the leading headlines of each class's biggest movers. */
@@ -246,10 +266,11 @@ function topStories(group, limit) {
 }
 function renderNews() {
   const all = state.group === "all";
-  $("news").replaceChildren(...visibleGroups().map((group) => {
+  const top = all && news.top?.length ? el("div", { class: "block" }, el("h2", {}, "Top stories"), stories(news.top.slice(0, 12))) : "";
+  $("news").replaceChildren(top, ...visibleGroups().map((group) => {
     const items = topStories(group, all ? 5 : 25);
     return el("div", { class: "block" }, el("h2", {}, group.name),
-      items.length ? stories(items, true) : el("p", { class: "muted" }, "No recent headlines."));
+      items.length ? stories(items, { withSymbol: true }) : el("p", { class: "muted" }, "No recent headlines."));
   }));
 }
 
@@ -354,13 +375,13 @@ function rangedCharts(file, starting, draw, { ids = PRICE_RANGES, selected = sta
 function openSheet(symbol) {
   const asset = bySymbol[symbol], sheet = $("sheet");
   const mover = summary?.movers.find((item) => item.symbol === symbol && item.note);
-  const items = news.assets[symbol] ?? [];
+  const items = news.assets[asset.base ?? symbol] ?? [];
   sheet.replaceChildren(el("div", { class: "sheet-body" },
     el("div", { class: "sheet-head" },
-      el("div", {}, el("h2", { id: "sheet-title" }, asset.name), el("p", { class: "muted small" }, symbol)),
+      el("div", {}, el("h2", { id: "sheet-title" }, asset.name), el("p", { class: "muted small" }, asset.code ?? symbol)),
       el("button", { class: "close", onclick: () => sheet.close() }, "Close")),
     el("p", { class: "last" }, price(asset.last), " ", el("small", {},
-      [asset.unit && `SGD per ${asset.unit.toLocaleString("en-SG")} ${symbol.slice(0, 3)}`, `close of ${day(asset.stale_from ?? screen.as_of)}`].filter(Boolean).join(" · "))),
+      [asset.quote ?? (asset.unit && `SGD per ${asset.unit.toLocaleString("en-SG")} ${symbol.slice(0, 3)}`), `close of ${day(asset.stale_from ?? screen.as_of)}`].filter(Boolean).join(" · "))),
     rangedCharts(symbol, { dates: screen.dates, values: asset.chart }, (data, cut, words) => {
       const { dates, values } = cut(data);
       const tone = trend(values);
@@ -383,7 +404,7 @@ function openSheet(symbol) {
     el("p", { class: "rsi-line" }, "14-day RSI ", el("strong", {}, asset.rsi === null ? "n/a" : asset.rsi.toFixed(1)),
       rsiZone(asset.rsi) && `, ${rsiZone(asset.rsi)[3]}`),
     volumeSection(asset),
-    mover && [el("h3", {}, "AI note"), el("p", {}, mover.note), mover.sources.length > 0 && stories(mover.sources)],
+    mover && [el("h3", {}, "AI note"), el("p", {}, mover.note), mover.sources.length > 0 && stories(mover.sources, { dated: true })],
     el("h3", {}, "Headlines"),
     items.length ? stories(items) : el("p", { class: "muted" }, "No recent headlines.")));
   sheet.showModal();
@@ -743,7 +764,7 @@ function render(data) {
   releases = data.releases ?? null;
   macro = data.macro ?? null;
   ideas = data.ideas ?? null;
-  bySymbol = Object.fromEntries(screen.groups.flatMap((group) => group.assets).map((asset) => [asset.symbol, asset]));
+  bySymbol = Object.fromEntries(screen.groups.flatMap((group) => [...group.assets, ...(group.other?.assets ?? [])]).map((asset) => [asset.symbol, asset]));
   $("asof").textContent = `Close of ${day(screen.as_of, { weekday: "short" })}`;
   if (Date.now() - new Date(screen.as_of) > 5 * 864e5) {
     $("notice").textContent = `These prices are from ${day(screen.as_of, { year: "numeric" })}. The daily update may have stopped.`;

@@ -232,6 +232,24 @@ i.hike { background: rgb(var(--hot)); }
   .path thead th:first-child, .cot thead th:first-child, .volume thead th:first-child { width: 170px; }
 }
 
+/* Instrument or index, SGD or USD */
+.group h2 + .sides { padding: 8px 0 4px; }
+.sides button { min-height: 36px; }
+.group .sides + p { margin-top: 4px; }
+
+/* The longer briefing */
+#briefing .muted + .headline { margin-top: 6px; }
+.story { padding: 14px 0; }
+.story + .story { border-top: 1px solid var(--line); }
+#briefing .story h3 { font-size: 16px; line-height: 1.35; }
+#briefing .story p { margin-top: 8px; line-height: 1.55; }
+.story details { margin-top: 8px; }
+.story summary { min-height: 40px; display: flex; align-items: center; color: var(--muted); font-size: 14px; cursor: pointer; }
+.story summary::before { content: "+"; width: 16px; font-weight: 600; }
+.story [open] summary::before { content: "\2212"; }
+.watch { margin: 6px 0 0; padding-left: 20px; }
+.watch li + li { margin-top: 8px; }
+
 /* AI ideas */
 #ideas .block p + p { margin-top: 8px; }
 #ideas .block h3 { margin-top: 20px; font-size: 15px; }

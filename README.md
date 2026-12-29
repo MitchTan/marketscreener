@@ -17,7 +17,11 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
   Below 30 is marked low and below 10 very low.
 - **Peak.** How far the price is below its highest close in the stored history, about 20 years at most. The second line
   divides that by the standard deviation of one-day moves over two years. The detail view adds the one-year high.
-- **Big movers.** Assets that moved by more than 1.5 SD over any of the three periods.
+- **Big movers.** Assets that moved by more than 2 SD over any of the three periods.
+- **Instrument or index.** Country equities can show the main local index in its own currency, and commodities the
+  front-month futures price. Where an index has no free history, a locally listed fund that follows it is used and marked
+  "ETF". Argentina, the Philippines and agriculture have no free source. FX can switch between SGD and USD. The briefing
+  and the Insights always use the instruments.
 - **Insights** use US trading days only, so on a US holiday they stay at the previous day.
 - **Rolling correlation.** For a group, the average correlation over every pair of its assets. The one-month figure uses
   21 daily moves. The two-month figure uses 5-day moves taken on each of 42 days, so the weeks overlap. The mean and SD
@@ -38,6 +42,7 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | Step | Command | Writes |
 |---|---|---|
 | Prices | `python -m pipeline.prices` | `data/prices/*.csv`, about 20 years at first, then only recent days |
+| Indices | `python -m pipeline.indices` | `data/prices/idx-*.csv` |
 | Screen | `python -m pipeline.screen` | `site/data/screener.json`, and one long series per asset in `site/data/history` |
 | News | `python -m pipeline.news` | `site/data/news.json` |
 | Econ | `python -m pipeline.macro` | `data/macro.json`, `site/data/macro.json` and one history file per line |
@@ -45,7 +50,8 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | AI ideas | `python -m pipeline.ideas` | `data/portfolio/days.json`, three CSV files beside it, and `site/data/ideas.json` |
 | Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |
 
-Prices come from Twelve Data, whose free plan is for personal use only. So the page and the stored history are encrypted
+Prices come from Twelve Data, whose free plan is for personal use only. Local indices and futures come from Yahoo Finance's
+chart service, which is unofficial and for personal use too. If it stops working, the last stored prices stay. So the page and the stored history are encrypted
 with your passphrase, and the readable files are never committed. The history is one encrypted file on the `data`
 branch, replaced each day. If more than a fifth of price downloads fail, the job stops and the last good page stays up.
 
@@ -74,6 +80,14 @@ PAGE_PASSPHRASE='your passphrase' python -m pipeline.vault open store.enc
 ```
 
 The files appear in `data/prices`, which git ignores. Keep it that way, because the prices are licensed for personal use.
+
+## The briefing
+
+Claude writes one briefing for each weekday, from the day's moves, headlines for each asset, the release calendar and the
+stories in 16 publishers' public feeds (`pipeline/stories.py`), which include a one or two sentence summary each. It does not read full
+articles. On Monday from about 6am Singapore time, a weekend edition covers what happened since Friday's close. Each
+briefing is stored in `data/summaries` and written only once, so more runs do not cost more. Raising `VERSION` in
+`pipeline/summary.py` rewrites the current one.
 
 ## Changing the passphrase
 
@@ -180,7 +194,7 @@ same text, but it needs a small server function to hold the API key. Never put t
 pip install -r requirements-dev.txt
 python -m pytest
 export TWELVE_DATA_API_KEY=... PAGE_PASSPHRASE=...
-python -m pipeline.prices && python -m pipeline.screen && python -m pipeline.news && python -m pipeline.macro && python -m pipeline.summary && python -m pipeline.ideas
+python -m pipeline.prices && python -m pipeline.indices && python -m pipeline.screen && python -m pipeline.news && python -m pipeline.macro && python -m pipeline.summary && python -m pipeline.ideas
 python -m pipeline.vault publish
 python -m http.server -d site
 ```

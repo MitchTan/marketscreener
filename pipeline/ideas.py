@@ -23,12 +23,13 @@ import requests
 from pydantic import BaseModel, ValidationError
 
 from . import portfolio
-from .common import ROOT, SITE_DATA, SITE_HISTORY, SUMMARIES, USER_AGENT, assets, load_config, read_json, series_symbols, write_json
+from .common import RELEASES, ROOT, SITE_DATA, SITE_HISTORY, SUMMARIES, USER_AGENT, assets, load_config, read_json, series_symbols, write_json
 from .context import market_context, number_headlines
 from .days import weekdays
 from .news import fetch, parse_feed
 from .prices import read_series
 from .screen import align, combine
+from .summary import is_weekend_edition
 
 MODEL = os.environ.get("SUMMARY_MODEL") or "claude-opus-5-6"
 FOLDER = ROOT / "data" / "portfolio"
@@ -36,8 +37,9 @@ STORE = FOLDER / "days.json"
 MAX_VIEWS = 12
 MIN_VOL = 0.01  # a view that hardly moves, such as a pegged currency, would take nearly all the weight
 NEWS_DAYS = 30
+TOP_STORIES = 40
 PER_THEME = (4, 5)  # headlines from the past week, and from before it
-NEW_YORK, SINGAPORE = ZoneInfo("America/New_York"), ZoneInfo("Asia/Singapore")
+NEW_YORK = ZoneInfo("America/New_York")
 
 SYSTEM = """You run the views of an absolute return portfolio for one experienced investor based in Singapore, who \
 reads them on a phone. The portfolio can hold directional views (long or short one asset) and long-short views \
@@ -122,9 +124,8 @@ def review_due(last: dict | None, as_of: str, now: datetime) -> bool:
         return last["data_date"] < as_of  # otherwise the new close is not in yet
     if last["date"] > day:
         return False
-    today = now.astimezone(SINGAPORE).date().isoformat()
-    reviewed = datetime.fromisoformat(last["generated_at"]).astimezone(SINGAPORE).date().isoformat()
-    return last["data_date"] < as_of or last["by"] != "claude" or reviewed < day <= today
+    return last["data_date"] < as_of or last["by"] != "claude" or is_weekend_edition(date.fromisoformat(as_of), now) and \
+        not is_weekend_edition(date.fromisoformat(as_of), datetime.fromisoformat(last["generated_at"]))
 
 
 # ---- What Claude reads
@@ -344,11 +345,12 @@ def main() -> None:
         if os.environ.get("ANTHROPIC_API_KEY"):
             try:
                 news = read_json(SITE_DATA / "news.json", {"assets": {}})
-                top = [item | {"symbol": "Top story"} for item in news.get("top", [])]
-                headlines = merge_headlines(top, number_headlines(screen, news, 2), theme_headlines(now))
+                # The briefing already sums these stories up, so their titles are enough here.
+                news["top"] = [{k: v for k, v in item.items() if k != "summary"} for item in news.get("top", [])][:TOP_STORIES]
+                headlines = merge_headlines(number_headlines(screen, news, 2), theme_headlines(now))
                 prompt = "\n".join([f"Today is {day}. The weights will be traded at today's close.", "", *view_lines(last, records, results, day),
                                     *briefing_lines(read_json(SITE_DATA / "summary.json")), *pattern_lines(screen, closes, weekly), "",
-                                    market_context(screen, headlines, read_json(SITE_DATA / "macro.json"))])
+                                    market_context(screen, headlines, read_json(SITE_DATA / "macro.json"), read_json(RELEASES), now)])
                 answer, model = ask_claude(prompt)
                 views, removed, store["next_id"] = apply(answer, last, headlines, weekly, names, store["next_id"], day)
                 record = {"by": "claude", "model": model, "commentary": answer.positioning}
