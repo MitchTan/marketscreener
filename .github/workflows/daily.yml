@@ -104,6 +104,12 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
+      - run: python -m pipeline.ideas
+        # The rest of the page is still published if this step fails.
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
       - name: Save the history
         # Runs after a failure too, so prices already downloaded are kept.
         if: ${{ !cancelled() && steps.open.outcome == 'success' }}

@@ -16,7 +16,7 @@ MAX_AGE_DAYS = 4
 NOT_NEWS = re.compile(r"\b(stock )?prices?, .*(news|quote|charts?|changes)\b", re.I)
 
 
-def parse_feed(xml: bytes, now: datetime) -> list[dict]:
+def parse_feed(xml: bytes, now: datetime, days: int = MAX_AGE_DAYS, limit: int = PER_ASSET) -> list[dict]:
     items, seen = [], set()
     for node in ET.fromstring(xml).iter("item"):
         title = (node.findtext("title") or "").strip()
@@ -26,7 +26,7 @@ def parse_feed(xml: bytes, now: datetime) -> list[dict]:
         if not title or not published or not link.startswith("https://"):
             continue
         when = parsedate_to_datetime(published)
-        if now - when > timedelta(days=MAX_AGE_DAYS):
+        if now - when > timedelta(days=days):
             continue
         if source and title.endswith(f" - {source}"):
             title = title[: -len(source) - 3]
@@ -37,16 +37,16 @@ def parse_feed(xml: bytes, now: datetime) -> list[dict]:
             "title": title, "link": link, "source": source,
             "time": when.astimezone(timezone.utc).isoformat(timespec="seconds"),
         })
-        if len(items) == PER_ASSET:
+        if len(items) == limit:
             break
     return items
 
 
-def fetch(session: requests.Session, query: str) -> bytes:
+def fetch(session: requests.Session, query: str, days: int = MAX_AGE_DAYS) -> bytes:
     """One search. Google sometimes refuses a request in a quick series, so wait and retry."""
     for wait in (5, 15, None):
         response = session.get("https://news.google.com/rss/search", timeout=20, params={
-            "q": f"{query} when:{MAX_AGE_DAYS}d", "hl": "en-US", "gl": "US", "ceid": "US:en",
+            "q": f"{query} when:{days}d", "hl": "en-US", "gl": "US", "ceid": "US:en",
         })
         if response.status_code != 429 or wait is None:
             break

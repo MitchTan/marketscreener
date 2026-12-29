@@ -1,0 +1,123 @@
+"""The arithmetic behind the AI ideas: volatility, risk weights and performance.
+
+A view is a long leg, a short leg, or both. In a long-short view the long leg is multiplied by
+vol(short) / vol(long), so that both legs are equally volatile, and the view's return is
+multiplier x long return - short return. An equal risk contribution (ERC) portfolio then sizes the views.
+
+Timing: weights dated D are made from the close before D and traded at the close of D, so the
+first return they earn is that of the next day.
+"""
+import math
+import statistics
+from datetime import date
+
+from .days import us_open
+
+WEEK = 5  # weekdays
+YEAR = 261  # weekdays
+MIN_SAMPLE = 200
+ANNUAL = 52
+
+
+def weekly_returns(closes: list[float | None]) -> list[float] | None:
+    """The 5-day return ending on each weekday of the last year. None if the history is too short."""
+    recent = closes[-(YEAR + WEEK):]
+    if len(recent) < MIN_SAMPLE + WEEK or None in recent:
+        return None
+    return [now / before - 1 for before, now in zip(recent, recent[WEEK:])]
+
+
+def annual_vol(returns: list[float]) -> float:
+    return statistics.stdev(returns) * math.sqrt(ANNUAL)
+
+
+def measure(view: dict, weekly: dict[str, list[float]]) -> dict:
+    """The view's sizes and its weekly returns. multiplier scales the long leg."""
+    long, short = (weekly[view[leg]] if view[leg] else None for leg in ("long", "short"))
+    long_vol, short_vol = (annual_vol(leg) if leg else None for leg in (long, short))
+    if long and short:
+        multiplier = short_vol / long_vol
+        returns = [multiplier * a - b for a, b in zip(long, short, strict=True)]
+    else:
+        multiplier, returns = 1.0, long or [-value for value in short]
+    return {"long_vol": long_vol, "short_vol": short_vol, "multiplier": multiplier, "vol": annual_vol(returns), "returns": returns}
+
+
+def covariance(series: list[list[float]]) -> list[list[float]]:
+    return [[statistics.covariance(a, b) * ANNUAL for b in series] for a in series]
+
+
+def erc(cov: list[list[float]]) -> list[float]:
+    """Positive weights that sum to 1 and give every view the same share of portfolio risk.
+
+    Solves min x'Cx/2 - sum(log x)/n one weight at a time, then rescales.
+    """
+    n = len(cov)
+    x = [1 / math.sqrt(cov[i][i] * n) for i in range(n)]
+    for _ in range(5000):
+        change = 0.0
+        for i in range(n):
+            others = sum(cov[i][j] * x[j] for j in range(n) if j != i)
+            new = (-others + math.sqrt(others ** 2 + 4 * cov[i][i] / n)) / (2 * cov[i][i])
+            change, x[i] = max(change, abs(new / x[i] - 1)), new
+        if change < 1e-10:
+            break
+    total = sum(x)
+    return [value / total for value in x]
+
+
+def size(views: list[dict], weekly: dict[str, list[float]]) -> dict:
+    """Fill in each view's risk figures and weights. Returns the asset weights and portfolio figures."""
+    if not views:
+        return {"weights": {}, "vol": 0.0, "gross": 0.0, "net": 0.0}
+    measured = [measure(view, weekly) for view in views]
+    cov = covariance([m["returns"] for m in measured])
+    shares = erc(cov)
+    total = math.sqrt(sum(a * b * cov[i][j] for i, a in enumerate(shares) for j, b in enumerate(shares)))
+    weights: dict[str, float] = {}
+    for i, (view, m, share) in enumerate(zip(views, measured, shares)):
+        view.update({key: None if m[key] is None else round(m[key], 6) for key in ("long_vol", "short_vol", "multiplier", "vol")})
+        view["weight"] = round(share, 6)
+        view["risk"] = round(share * sum(cov[i][j] * shares[j] for j in range(len(shares))) / total ** 2, 4)
+        view["long_weight"] = round(share * m["multiplier"], 6) if view["long"] else None
+        view["short_weight"] = round(-share, 6) if view["short"] else None
+        for leg in ("long", "short"):
+            if view[leg]:
+                weights[view[leg]] = weights.get(view[leg], 0.0) + view[f"{leg}_weight"]
+    weights = {symbol: round(weight, 6) for symbol, weight in sorted(weights.items(), key=lambda item: -item[1])}
+    return {"weights": weights, "vol": round(total, 6), "gross": round(sum(map(abs, weights.values())), 6), "net": round(sum(weights.values()), 6)}
+
+
+def traded_on(records: list[dict], calendar: list[date]) -> dict[date, dict]:
+    """{day: record traded at that day's close}. While New York is closed, funds can't trade, so the old
+    weights stay until the first open day. If several records wait for the same day, the newest is used."""
+    out = {}
+    for record in records:
+        day = next((d for d in calendar if d.isoformat() >= record["date"] and us_open(d)), None)
+        if day:
+            out[day] = record
+    return out
+
+
+def performance(records: list[dict], closes: dict[str, list[float | None]], calendar: list[date]) -> dict:
+    """Daily returns of the published weights, held at target each day. Before costs, dividends and interest."""
+    trades = traded_on(records, calendar)
+    held, total, rows, ideas = None, 1.0, [], {}
+
+    def move(symbol: str, i: int) -> float:
+        series = closes.get(symbol)
+        now, before = (series[i], series[i - 1]) if series else (None, None)
+        return now / before - 1 if now and before else 0.0
+
+    for i, day in enumerate(calendar):
+        if held:
+            earned = sum(weight * move(symbol, i) for symbol, weight in held["weights"].items())
+            total *= 1 + earned
+            rows.append({"date": day.isoformat(), "weights_date": held["date"], "return": earned, "total": total - 1})
+            for view in held["views"]:
+                gain = (view["multiplier"] * move(view["long"], i) if view["long"] else 0.0) - (move(view["short"], i) if view["short"] else 0.0)
+                ideas[view["idea"]] = (1 + ideas.get(view["idea"], 0.0)) * (1 + gain) - 1
+        elif day in trades:
+            rows.append({"date": day.isoformat(), "weights_date": "", "return": 0.0, "total": 0.0})
+        held = trades.get(day, held)
+    return {"rows": rows, "ideas": ideas}

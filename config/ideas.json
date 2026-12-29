@@ -1,0 +1,16 @@
+{
+ "themes": [
+  {"name": "US economy", "news": "US economy inflation jobs outlook"},
+  {"name": "Federal Reserve", "news": "Federal Reserve interest rates outlook"},
+  {"name": "Other central banks", "news": "ECB OR \"Bank of Japan\" OR \"Bank of England\" interest rates"},
+  {"name": "China", "news": "China economy stimulus"},
+  {"name": "Asia", "news": "Asia stocks economy outlook"},
+  {"name": "Europe", "news": "Europe economy stocks outlook"},
+  {"name": "Emerging markets", "news": "emerging markets stocks currencies outlook"},
+  {"name": "Trade and politics", "news": "tariffs trade sanctions geopolitics markets"},
+  {"name": "Technology", "news": "AI chip stocks earnings outlook"},
+  {"name": "Energy", "news": "oil OPEC supply demand outlook"},
+  {"name": "Metals", "news": "gold copper demand outlook"},
+  {"name": "Credit and dollar", "news": "credit spreads bond market dollar outlook"}
+ ]
+}
