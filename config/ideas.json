@@ -1,4 +1,6 @@
 {
+ "notional": 100000,
+ "target_vol": 0.10,
  "themes": [
   {"name": "US economy", "news": "US economy inflation jobs outlook"},
   {"name": "Federal Reserve", "news": "Federal Reserve interest rates outlook"},

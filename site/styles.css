@@ -254,24 +254,24 @@ i.hike { background: rgb(var(--hot)); }
 #ideas .block p + p { margin-top: 8px; }
 #ideas .block h3 { margin-top: 20px; font-size: 15px; }
 #ideas .views .c-conviction { width: 72px; }
-#ideas .views .c-move { width: 56px; }
-#ideas .views .c-turn { width: 24px; }
+#ideas .views .c-ticker { width: 66px; }
+.ticker { margin: 0 !important; padding: 0 !important; font-size: 13px; }
+.lead-in { font-size: 17px; font-weight: 600; }
+.sheet-body p + p { margin-top: 8px; }
 .views tbody th button { padding-block: 8px; font-size: 14px; }
 .views tbody th small { margin-top: 2px; }
-.views .turn { text-align: right; color: var(--muted); font-size: 18px; }
-.views .more-row { cursor: default; }
-.views .more-row td { height: auto; padding: 4px 0 14px; border-top: 0; }
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; line-height: 18px; }
 #ideas .gone { margin-top: 6px; }
 .weights thead th:first-child { width: 38%; }
 .weights .c-bar { width: auto; text-align: center; }
-#ideas .weights .c-move { width: 68px; }
+#ideas .weights .c-amount { width: 84px; }
 .tilt { position: relative; height: 12px; border-radius: 2px; background: linear-gradient(var(--muted), var(--muted)) center / 1px 100% no-repeat; }
 .tilt i { position: absolute; top: 0; height: 100%; border-radius: 2px; }
 .tilt .is-long { left: 50%; background: rgb(var(--up) / .75); }
 .tilt .is-short { right: 50%; background: rgb(var(--down) / .75); }
 .sizing thead th:first-child { width: auto; }
-#ideas .sizing .c-move { width: 52px; }
+#ideas .sizing .c-move { width: 46px; }
+#ideas .sizing .c-size { width: 78px; }
 .sizing tbody th { padding-block: 8px; line-height: 1.25; }
 .screen tbody .still { cursor: default; }
 .chart .zero-line { stroke: var(--muted); }

@@ -35,7 +35,7 @@ MODEL = os.environ.get("SUMMARY_MODEL") or "claude-opus-5-6"
 FOLDER = ROOT / "data" / "portfolio"
 STORE = FOLDER / "days.json"
 MAX_VIEWS = 12
-MIN_VOL = 0.01  # a view that hardly moves, such as a pegged currency, would take nearly all the weight
+MIN_VOL = 0.02  # a view that hardly moves, such as a pegged currency, would need a huge position
 NEWS_DAYS = 30
 TOP_STORIES = 40
 PER_THEME = (4, 5)  # headlines from the past week, and from before it
@@ -63,10 +63,10 @@ in total. Say what the portfolio is positioned for, how the views fit together o
 
 Fields of a view:
 - long and short: symbols from the table. Leave one empty for a directional view. The two legs of a new view cannot be changed later.
-- reason: why, in at most 12 words.
+- reason: why, as a phrase of at most 6 words, such as "falling US yield expectations".
 - commentary: 60 to 120 words. The case for it, the evidence from the past days, week and month, and why now.
 - wrong_if: one sentence on what would show that the view is wrong, something that can be observed.
-- conviction: High, Medium or Low. Keep High for the few with strong evidence from several sources.
+- conviction: 1 to 5, where 1 is lowest and 5 is highest. Keep 5 for rare cases with strong evidence from several sources.
 - source_ids: numbers of the headlines that support it.
 - change, in reviews only: one sentence on what has changed since the last review, or why the view goes.
 
@@ -75,7 +75,7 @@ Rules:
 use two: long EURSGD and short USDSGD is long euro against US dollar.
 - For bond funds, a rise means yields fell. All funds are US-listed and priced in USD.
 - Take every number, event and date from the data given, never from memory. Say so if the evidence is thin or mixed.
-- The size of each view is calculated separately so that each one adds the same risk. Conviction does not change the size. Do not give weights for the new portfolio.
+- The size of each view is calculated separately so that each one adds the same risk, and the portfolio is scaled to a fixed volatility target. Conviction does not change the size. Do not give weights for the new portfolio.
 - Avoid views on pegged or nearly pegged currencies and on very short bonds, because equal risk would make them huge positions.
 - Use plain, short sentences."""
 
@@ -87,7 +87,7 @@ class Review(BaseModel):
     reason: str
     commentary: str
     wrong_if: str
-    conviction: Literal["High", "Medium", "Low"]
+    conviction: Literal[1, 2, 3, 4, 5]
     source_ids: list[int]
 
 
@@ -97,7 +97,7 @@ class NewIdea(BaseModel):
     reason: str
     commentary: str
     wrong_if: str
-    conviction: Literal["High", "Medium", "Low"]
+    conviction: Literal[1, 2, 3, 4, 5]
     source_ids: list[int]
 
 
@@ -207,9 +207,9 @@ def view_lines(last: dict | None, records: list[dict], results: dict[int, float]
     else:
         lines = [f"## Open views, last reviewed for {last['date']}"]
         for view in last["views"]:
-            result = f"{results[view['idea']] * 100:+.1f}%" if view["idea"] in results else "no result yet"
+            result = f"{results[view['idea']] / last['notional'] * 100:+.2f}% of capital" if view["idea"] in results else "none yet"
             lines += [f"Idea {view['idea']}: {view['name']} (long {view['long'] or 'nothing'}, short {view['short'] or 'nothing'}). Opened {view['opened']}. "
-                      f"Result so far {result}. Conviction {view['conviction']}. Weight {view['weight'] * 100:.0f}%.",
+                      f"Result so far {result}. Conviction {view['conviction']} of 5. Size {view['weight'] * 100:.0f}% of capital.",
                       f"Reason: {view['reason']}", f"Commentary: {view['commentary']}", f"Wrong if: {view['wrong_if']}"]
     first = (date.fromisoformat(today) - timedelta(days=NEWS_DAYS)).isoformat()
     closed = [f"{record['date']}: {item['name']}. {item['change']}" for record in records if record["date"] >= first for item in record["removed"]]
@@ -293,7 +293,7 @@ def carried(last: dict, weekly: dict) -> tuple[list[dict], list[dict]]:
 # ---- Output
 
 VIEW_COLUMNS = ["date", "idea", "opened", "status", "long_asset", "short_asset", "conviction", "name", "reason", "data_date",
-                "view_vol", "long_vol", "short_vol", "long_multiplier", "view_weight", "long_weight", "short_weight"]
+                "view_vol", "long_vol", "short_vol", "long_multiplier", "erc_weight", "view_weight", "long_weight", "short_weight", "long_amount", "short_amount"]
 
 
 def table(columns: list[str], rows: list[list]) -> str:
@@ -308,11 +308,12 @@ def tables(records: list[dict], results: dict) -> dict[str, str]:
     """The history as CSV text: a row per view and day, per asset and day, and per day."""
     return {
         "views": table(VIEW_COLUMNS, [[r["date"], v["idea"], v["opened"], v["status"], v["long"], v["short"], v["conviction"], v["name"], v["reason"], r["data_date"],
-                                       v["vol"], v["long_vol"], v["short_vol"], v["multiplier"], v["weight"], v["long_weight"], v["short_weight"]]
+                                       v["vol"], v["long_vol"], v["short_vol"], v["multiplier"], v["erc_weight"], v["weight"], v["long_weight"], v["short_weight"],
+                                       *("" if v[leg] is None else round(v[leg] * r["notional"], 2) for leg in ("long_weight", "short_weight"))]
                                       for r in records for v in r["views"]]),
-        "weights": table(["date", "asset", "weight"], [[r["date"], symbol, weight] for r in records for symbol, weight in r["weights"].items()]),
-        "performance": table(["date", "weights_date", "return", "cumulative_return"],
-                             [[row["date"], row["weights_date"], f"{row['return']:.8f}", f"{row['total']:.8f}"] for row in results["rows"]]),
+        "weights": table(["date", "asset", "weight", "amount", "notional", "target_vol", "scale"], [[r["date"], symbol, weight, r["amounts"][symbol], r["notional"], r["target_vol"], r["scale"]] for r in records for symbol, weight in r["weights"].items()]),
+        "performance": table(["date", "weights_date", "return", "profit", "cumulative_return", "cumulative_profit"],
+                             [[row["date"], row["weights_date"], f"{row['return']:.8f}", f"{row['profit']:.2f}", f"{row['total_return']:.8f}", f"{row['total_profit']:.2f}"] for row in results["rows"]]),
     }
 
 
@@ -320,9 +321,10 @@ def for_page(records: list[dict], results: dict) -> dict:
     last = records[-1]
     symbols = list(dict.fromkeys([*last["weights"], *(s for r in reversed(records) for s in r["weights"])]))
     return last | {
-        "results": {str(v["idea"]): round(results["ideas"][v["idea"]] * 100, 3) for v in last["views"] if v["idea"] in results["ideas"]},
-        "timeline": {"dates": [r["date"] for r in records], "weights": {s: [round(r["weights"].get(s, 0.0) * 100, 2) for r in records] for s in symbols}},
-        "performance": {"dates": [row["date"] for row in results["rows"]], "values": [round(row["total"] * 100, 3) for row in results["rows"]]},
+        "results": {str(v["idea"]): round(results["ideas"][v["idea"]], 2) for v in last["views"] if v["idea"] in results["ideas"]},
+        "timeline": {"dates": [r["date"] for r in records], "amounts": {s: [round(r["amounts"].get(s, 0.0)) for r in records] for s in symbols}},
+        "performance": {"dates": [row["date"] for row in results["rows"]], "profit": [round(row["total_profit"], 2) for row in results["rows"]],
+                        "share": round(results["rows"][-1]["total_return"] * 100, 3) if results["rows"] else None},
     }
 
 
@@ -363,7 +365,8 @@ def main() -> None:
             if last and last["date"] == day:  # a second look on the same day replaces the first
                 removed = [item for item in last["removed"] if item["opened"] != day] + [item for item in removed if item["opened"] != day]
                 records.pop()
-            sizes = portfolio.size(views, weekly)
+            settings = read_json(ROOT / "config" / "ideas.json")
+            sizes = portfolio.size(views, weekly, settings["target_vol"], settings["notional"])
             records.append({"date": day, "data_date": as_of, "generated_at": now.isoformat(timespec="seconds")} | record | {"views": views, "removed": removed} | sizes)
             write_json(STORE, store)
     if not records:

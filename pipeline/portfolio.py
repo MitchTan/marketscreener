@@ -2,7 +2,8 @@
 
 A view is a long leg, a short leg, or both. In a long-short view the long leg is multiplied by
 vol(short) / vol(long), so that both legs are equally volatile, and the view's return is
-multiplier x long return - short return. An equal risk contribution (ERC) portfolio then sizes the views.
+multiplier x long return - short return. An equal risk contribution (ERC) portfolio then sizes the views,
+and the whole portfolio is scaled to a target volatility on a notional that is the same every day.
 
 Timing: weights dated D are made from the close before D and traded at the close of D, so the
 first return they earn is that of the next day.
@@ -66,26 +67,32 @@ def erc(cov: list[list[float]]) -> list[float]:
     return [value / total for value in x]
 
 
-def size(views: list[dict], weekly: dict[str, list[float]]) -> dict:
-    """Fill in each view's risk figures and weights. Returns the asset weights and portfolio figures."""
+def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, notional: float) -> dict:
+    """Fill in each view's risk figures and weights. Returns the asset weights and portfolio figures.
+
+    Weights are shares of the notional. scale is what the ERC weights are multiplied by to reach the target.
+    """
+    figures = {"notional": notional, "target_vol": target_vol}
     if not views:
-        return {"weights": {}, "vol": 0.0, "gross": 0.0, "net": 0.0}
+        return figures | {"weights": {}, "amounts": {}, "unscaled_vol": 0.0, "scale": 0.0, "gross": 0.0, "net": 0.0}
     measured = [measure(view, weekly) for view in views]
     cov = covariance([m["returns"] for m in measured])
     shares = erc(cov)
     total = math.sqrt(sum(a * b * cov[i][j] for i, a in enumerate(shares) for j, b in enumerate(shares)))
+    scale = target_vol / total
     weights: dict[str, float] = {}
     for i, (view, m, share) in enumerate(zip(views, measured, shares)):
         view.update({key: None if m[key] is None else round(m[key], 6) for key in ("long_vol", "short_vol", "multiplier", "vol")})
-        view["weight"] = round(share, 6)
+        view["erc_weight"], view["weight"] = round(share, 6), round(scale * share, 6)
         view["risk"] = round(share * sum(cov[i][j] * shares[j] for j in range(len(shares))) / total ** 2, 4)
-        view["long_weight"] = round(share * m["multiplier"], 6) if view["long"] else None
-        view["short_weight"] = round(-share, 6) if view["short"] else None
+        view["long_weight"] = round(scale * share * m["multiplier"], 6) if view["long"] else None
+        view["short_weight"] = round(-scale * share, 6) if view["short"] else None
         for leg in ("long", "short"):
             if view[leg]:
                 weights[view[leg]] = weights.get(view[leg], 0.0) + view[f"{leg}_weight"]
     weights = {symbol: round(weight, 6) for symbol, weight in sorted(weights.items(), key=lambda item: -item[1])}
-    return {"weights": weights, "vol": round(total, 6), "gross": round(sum(map(abs, weights.values())), 6), "net": round(sum(weights.values()), 6)}
+    amounts = {symbol: round(weight * notional, 2) for symbol, weight in weights.items()}
+    return figures | {"weights": weights, "amounts": amounts, "unscaled_vol": round(total, 6), "scale": round(scale, 6), "gross": round(sum(map(abs, weights.values())), 6), "net": round(sum(weights.values()), 6)}
 
 
 def traded_on(records: list[dict], calendar: list[date]) -> dict[date, dict]:
@@ -100,9 +107,10 @@ def traded_on(records: list[dict], calendar: list[date]) -> dict[date, dict]:
 
 
 def performance(records: list[dict], closes: dict[str, list[float | None]], calendar: list[date]) -> dict:
-    """Daily returns of the published weights, held at target each day. Before costs, dividends and interest."""
+    """Daily profit of the published weights on the fixed notional, so days are added up and not compounded.
+    Before costs, dividends and interest. ideas holds each view's profit since it opened."""
     trades = traded_on(records, calendar)
-    held, total, rows, ideas = None, 1.0, [], {}
+    held, total, share, rows, ideas = None, 0.0, 0.0, [], {}
 
     def move(symbol: str, i: int) -> float:
         series = closes.get(symbol)
@@ -112,12 +120,12 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
     for i, day in enumerate(calendar):
         if held:
             earned = sum(weight * move(symbol, i) for symbol, weight in held["weights"].items())
-            total *= 1 + earned
-            rows.append({"date": day.isoformat(), "weights_date": held["date"], "return": earned, "total": total - 1})
+            share, total = share + earned, total + earned * held["notional"]
+            rows.append({"date": day.isoformat(), "weights_date": held["date"], "return": earned, "profit": earned * held["notional"], "total_return": share, "total_profit": total})
             for view in held["views"]:
-                gain = (view["multiplier"] * move(view["long"], i) if view["long"] else 0.0) - (move(view["short"], i) if view["short"] else 0.0)
-                ideas[view["idea"]] = (1 + ideas.get(view["idea"], 0.0)) * (1 + gain) - 1
+                gain = sum(view[f"{leg}_weight"] * move(view[leg], i) for leg in ("long", "short") if view[leg])
+                ideas[view["idea"]] = ideas.get(view["idea"], 0.0) + gain * held["notional"]
         elif day in trades:
-            rows.append({"date": day.isoformat(), "weights_date": "", "return": 0.0, "total": 0.0})
+            rows.append({"date": day.isoformat(), "weights_date": "", "return": 0.0, "profit": 0.0, "total_return": 0.0, "total_profit": 0.0})
         held = trades.get(day, held)
     return {"rows": rows, "ideas": ideas}

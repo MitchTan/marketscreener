@@ -27,12 +27,12 @@ WEEKLY = {symbol: portfolio.weekly_returns(values) for symbol, values in CLOSES.
 
 def view(idea, long="", short="", **more):
     return {"idea": idea, "long": long, "short": short, "name": f"view {idea}", "opened": "2026-12-01", "status": "kept", "reason": "r", "commentary": "c",
-            "wrong_if": "w", "conviction": "High", "change": "", "sources": []} | more
+            "wrong_if": "w", "conviction": 4, "change": "", "sources": []} | more
 
 
 def record(day, *views, **more):
     views = [dict(v) for v in views]
-    sizes = portfolio.size(views, WEEKLY)
+    sizes = portfolio.size(views, WEEKLY, 0.1, 100_000)
     return {"date": day, "data_date": "2026-12-01", "generated_at": f"{day}T00:00:00+00:00", "by": "claude", "commentary": "text", "views": views, "removed": []} | sizes | more
 
 
@@ -55,14 +55,15 @@ def test_long_leg_is_scaled_to_the_volatility_of_the_short_leg():
 
 def test_every_view_adds_the_same_risk_and_legs_keep_their_ratio():
     views = [view(1, "A", "B"), view(2, "C"), view(3, "", "A"), view(4, "D", "C")]
-    out = portfolio.size(views, WEEKLY)
+    out = portfolio.size(views, WEEKLY, 0.1, 100_000)
     assert [v["risk"] for v in views] == pytest.approx([0.25] * 4, abs=1e-3)
-    assert sum(v["weight"] for v in views) == pytest.approx(1, abs=1e-5)
+    assert sum(v["erc_weight"] for v in views) == pytest.approx(1, abs=1e-5)
     assert views[0]["long_weight"] / -views[0]["short_weight"] == pytest.approx(views[0]["multiplier"], rel=1e-3)
     assert out["weights"]["A"] == pytest.approx(views[0]["long_weight"] + views[2]["short_weight"], abs=1e-5)
     returns = [sum(w * WEEKLY[s][i] for s, w in out["weights"].items()) for i in range(len(WEEKLY["A"]))]
-    assert out["vol"] == pytest.approx(portfolio.annual_vol(returns), rel=1e-3)
-    assert portfolio.size([], WEEKLY)["weights"] == {}
+    assert portfolio.annual_vol(returns) == pytest.approx(0.1, rel=1e-3)  # the target
+    assert out["amounts"]["A"] == pytest.approx(out["weights"]["A"] * 100_000, abs=0.2)
+    assert portfolio.size([], WEEKLY, 0.1, 100_000)["weights"] == {}
 
 
 def test_uncorrelated_views_are_weighted_by_inverse_volatility():
@@ -74,9 +75,9 @@ def test_weights_earn_from_the_day_after_they_are_traded():
     rows = portfolio.performance([first, second], CLOSES, CALENDAR)["rows"]
     move = lambda symbol, day: (c := CLOSES[symbol])[(i := CALENDAR.index(day))] / c[i - 1] - 1
     assert [row["date"] for row in rows] == ["2026-12-29", "2026-12-30", "2026-12-31"]
-    assert rows[0]["return"] == 0 and rows[1]["return"] == pytest.approx(move("A", date(2026, 12, 30)))
-    assert rows[2]["return"] == pytest.approx(-move("B", date(2026, 12, 31)))
-    assert rows[2]["total"] == pytest.approx((1 + rows[1]["return"]) * (1 + rows[2]["return"]) - 1)
+    assert rows[0]["return"] == 0 and rows[1]["return"] == pytest.approx(first["weights"]["A"] * move("A", date(2026, 12, 30)))
+    assert rows[2]["return"] == pytest.approx(second["weights"]["B"] * move("B", date(2026, 12, 31)))
+    assert rows[2]["total_profit"] == pytest.approx(100_000 * (rows[1]["return"] + rows[2]["return"]))  # added up, not compounded
     assert len(portfolio.performance([first], CLOSES, weekdays(date(2026, 12, 1), date(2026, 12, 28)))["rows"]) == 0
 
 
@@ -107,7 +108,7 @@ def test_a_day_is_reviewed_once_and_a_monday_twice():
 
 
 def answer(reviews=(), new=()):
-    base = {"reason": "why", "commentary": "long text", "wrong_if": "x", "conviction": "Medium", "source_ids": [0, 0, 9]}
+    base = {"reason": "why", "commentary": "long text", "wrong_if": "x", "conviction": 3, "source_ids": [0, 0, 9]}
     return ideas.Recommendation.model_validate({"positioning": "text", "reviews": [base | {"change": "since", "holds": True} | r for r in reviews],
                                                 "new_ideas": [base | {"long": "", "short": ""} | n for n in new]})
 
@@ -119,7 +120,7 @@ def test_views_are_kept_updated_removed_and_added():
         answer([{"idea": 1}, {"idea": 2, "holds": False, "change": "over"}],
                [{"long": "A", "short": "B"}, {"long": "D", "short": "C"}, {"long": "A"}, {"long": "ZZZ"}, {"long": "A", "short": "A"}, {}, {"long": "XSGD"}]),
         last, headlines, WEEKLY, NAMES, 5, "2026-12-29")
-    assert [(v["idea"], v["status"], v["conviction"]) for v in views] == [(1, "changed", "Medium"), (3, "kept", "High"), (5, "new", "Medium")]
+    assert [(v["idea"], v["status"], v["conviction"]) for v in views] == [(1, "changed", 3), (3, "kept", 4), (5, "new", 3)]
     assert views[0]["opened"] == "2026-12-01" and len(views[0]["sources"]) == 1
     assert views[-1]["name"] == "Long Aland, short Bland" and following == 6
     assert [(item["idea"], item["change"]) for item in removed] == [(2, "over"), (4, "Its prices are no longer available.")]
@@ -139,7 +140,7 @@ def test_the_stored_tables_have_one_row_per_view_and_day():
     assert rows[0][:6] == ["date", "idea", "opened", "status", "long_asset", "short_asset"] and rows[1][:2] == ["2026-12-29", "1"] and rows[1][4:6] == ["A", "B"]
     assert len(rows) == 4 and len(texts["weights"].splitlines()) == 6
     page = ideas.for_page(records, results)
-    assert page["timeline"]["weights"]["C"][1] == 0 and len(page["performance"]["values"]) == 3
+    assert page["timeline"]["amounts"]["C"][1] == 0 and len(page["performance"]["profit"]) == 3
     json.dumps(page)
 
 
