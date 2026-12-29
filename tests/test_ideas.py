@@ -105,7 +105,7 @@ def test_weights_are_for_the_next_close_still_ahead(now, day):
 
 def test_a_day_is_reviewed_once_and_a_monday_twice():
     at = lambda text: datetime.fromisoformat(text + "+00:00")
-    last = {"date": "2026-12-28", "data_date": "2026-12-25", "by": "claude", "generated_at": "2026-12-25T23:00:00+00:00"}  # Saturday in Singapore
+    last = {"date": "2026-12-28", "data_date": "2026-12-25", "by": "claude", "views": [], "generated_at": "2026-12-25T23:00:00+00:00"}  # Saturday in Singapore
     assert not ideas.review_due(last, "2026-12-25", at("2026-12-26T23:00"))
     assert not ideas.review_due(last, "2026-12-25", at("2026-12-27T18:23"))  # the weekend briefing is not written yet
     assert ideas.review_due(last, "2026-12-25", at("2026-12-27T22:30"))  # Monday morning
@@ -189,3 +189,17 @@ def test_a_failed_call_keeps_the_views_and_updates_their_sizes(tmp_path, monkeyp
 def test_themes_are_configured():
     themes = json.loads((ROOT / "config/ideas.json").read_text())["themes"]
     assert len({t["name"] for t in themes}) == len(themes) and all(t["news"] for t in themes)
+
+
+def test_currencies_are_long_only_against_sgd():
+    weekly, names = WEEKLY | {"YSGD": WEEKLY["A"], "ZSGD": WEEKLY["B"]}, NAMES | {"YSGD": "Y", "ZSGD": "Z"}
+    last = {"views": [view(1, "YSGD", "ZSGD"), view(2, "", "YSGD"), view(3, "A", "B")]}
+    new = [{"long": "ZSGD", "short": "YSGD"}, {"short": "ZSGD"}, {"long": "ZSGD", "short": "A"}, {"long": "A", "short": "ZSGD"}, {"long": "ZSGD"}]
+    views, removed, _ = ideas.apply(answer([{"idea": 1}], new), last, [], weekly, names, 4, "2026-12-29")
+    assert [(v["long"], v["short"]) for v in views] == [("A", "B"), ("ZSGD", "")]
+    assert [item["idea"] for item in removed] == [1, 2] and removed[0]["change"] == ideas.CURRENCY_RULE
+    kept, gone = ideas.carried(last, weekly)
+    assert [v["idea"] for v in kept] == [3] and [item["idea"] for item in gone] == [1, 2]
+    day = {"date": "2026-12-29", "data_date": "2026-12-28", "by": "claude", "generated_at": "2026-12-29T02:00:00+00:00"}
+    now = datetime(2026, 12, 29, 4, tzinfo=timezone.utc)
+    assert ideas.review_due(day | last, "2026-12-28", now) and not ideas.review_due(day | {"views": views}, "2026-12-28", now)

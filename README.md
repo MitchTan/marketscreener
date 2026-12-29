@@ -119,7 +119,8 @@ The maturities, inflation measures and futures contracts are listed in `config/m
 `pipeline/ideas.py` asks Claude once for every weekday. It first decides whether each open view still holds, then adds new ones if any
 are compelling. It reads the Markets, Insights and Econ figures, the briefings of the past month, the latest headlines, and
 headlines of the past week and month on the themes in `config/ideas.json`. On Monday morning in Singapore it reviews the views
-made on Saturday once more, to take in the weekend's news. If Claude cannot be asked, the previous views stay and only
+made on Saturday once more, to take in the weekend's news. Currency views are long only against the Singapore dollar.
+If Claude cannot be asked, the previous views stay and only
 their sizes change.
 
 `pipeline/portfolio.py` does the arithmetic:

@@ -36,6 +36,8 @@ FOLDER = ROOT / "data" / "portfolio"
 STORE = FOLDER / "days.json"
 MAX_VIEWS = 12
 MIN_VOL = 0.02  # a view that hardly moves, such as a pegged currency, would need a huge position
+NO_PRICES = "Its prices are no longer available."
+CURRENCY_RULE = "Currency views are now long only against the Singapore dollar."
 NEWS_DAYS = 30
 TOP_STORIES = 40
 PER_THEME = (4, 5)  # headlines from the past week, and from before it
@@ -71,8 +73,8 @@ Fields of a view:
 - change, in reviews only: one sentence on what has changed since the last review, or why the view goes.
 
 Rules:
-- Currency symbols are quoted against the Singapore dollar. A long EURSGD view gains when the euro rises against SGD. For a pair without SGD, \
-use two: long EURSGD and short USDSGD is long euro against US dollar.
+- Currency symbols are quoted against the Singapore dollar. A long EURSGD view gains when the euro rises against SGD. \
+Currency views are long only against SGD: put the currency in long and leave short empty. Never short a currency, and never pair one with another asset or currency.
 - For bond funds, a rise means yields fell. All funds are US-listed and priced in USD.
 - Take every number, event and date from the data given, never from memory. Say so if the evidence is thin or mixed.
 - The size of each view is calculated separately so that each one adds the same risk, and the portfolio is scaled to 10% volatility a year with at most 2x leverage. Conviction does not change the size. Do not give weights for the new portfolio.
@@ -116,6 +118,11 @@ def trade_day(now: datetime) -> date:
     return day + timedelta(days=max(7 - day.weekday(), 0) if day.weekday() > 4 else 0)
 
 
+def breaks_currency_rule(view: dict) -> bool:
+    """Currencies may only be held long against the Singapore dollar: never short, and never against another asset."""
+    return any(view[leg].endswith("SGD") for leg in ("long", "short")) and bool(view["short"])
+
+
 def review_due(last: dict | None, as_of: str, now: datetime) -> bool:
     if not last:
         return True
@@ -124,7 +131,7 @@ def review_due(last: dict | None, as_of: str, now: datetime) -> bool:
         return last["data_date"] < as_of  # otherwise the new close is not in yet
     if last["date"] > day:
         return False
-    return last["data_date"] < as_of or last["by"] != "claude" or is_weekend_edition(date.fromisoformat(as_of), now) and \
+    return last["data_date"] < as_of or last["by"] != "claude" or any(map(breaks_currency_rule, last["views"])) or is_weekend_edition(date.fromisoformat(as_of), now) and \
         not is_weekend_edition(date.fromisoformat(as_of), datetime.fromisoformat(last["generated_at"]))
 
 
@@ -253,9 +260,9 @@ def apply(answer: Recommendation, last: dict | None, headlines: list[dict], week
     for old in last["views"] if last else []:
         review = reviews.get(old["idea"])
         priced = all(symbol in weekly for symbol in (old["long"], old["short"]) if symbol)
-        if not priced or review and not review.holds:
+        if not priced or breaks_currency_rule(old) or review and not review.holds:
             removed.append({"idea": old["idea"], "name": old["name"], "opened": old["opened"],
-                            "change": review.change if priced else "Its prices are no longer available."})
+                            "change": NO_PRICES if not priced else CURRENCY_RULE if breaks_currency_rule(old) else review.change})
             continue
         view = dict(old) | {"status": "new" if old["opened"] == day else "kept"}
         if review:
@@ -271,6 +278,7 @@ def apply(answer: Recommendation, last: dict | None, headlines: list[dict], week
         problem = ("unknown or unpriced asset" if not legs or not legs <= weekly.keys() or not legs <= names.keys()
                    else "same asset on both sides" if long == short
                    else "same assets as an open view" if any(legs == {v["long"], v["short"]} - {""} for v in views)
+                   else "currency that is not long only against SGD" if breaks_currency_rule({"long": long, "short": short})
                    else "too many views" if len(views) >= MAX_VIEWS
                    else "hardly moves" if portfolio.measure({"long": long, "short": short}, weekly)["vol"] < MIN_VOL else None)
         if problem:
@@ -285,8 +293,9 @@ def apply(answer: Recommendation, last: dict | None, headlines: list[dict], week
 
 def carried(last: dict, weekly: dict) -> tuple[list[dict], list[dict]]:
     """Yesterday's views, for a day when Claude could not be asked. Their sizes are still updated."""
-    kept = [v for v in last["views"] if all(symbol in weekly for symbol in (v["long"], v["short"]) if symbol)]
-    gone = [{"idea": v["idea"], "name": v["name"], "opened": v["opened"], "change": "Its prices are no longer available."} for v in last["views"] if v not in kept]
+    priced = [v for v in last["views"] if all(symbol in weekly for symbol in (v["long"], v["short"]) if symbol)]
+    kept = [v for v in priced if not breaks_currency_rule(v)]
+    gone = [{"idea": v["idea"], "name": v["name"], "opened": v["opened"], "change": CURRENCY_RULE if v in priced else NO_PRICES} for v in last["views"] if v not in kept]
     return [dict(v) | {"status": "kept", "change": ""} for v in kept], gone
 
 
