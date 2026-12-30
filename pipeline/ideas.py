@@ -403,9 +403,11 @@ def main() -> None:
     for name, text in texts.items():
         (FOLDER / f"{name}.csv").write_text(text)
     write_json(SITE_HISTORY / "ideas-data.json", texts)
+    closed = portfolio.closed_views(records)
     write_json(SITE_DATA / "ideas.json", for_page(records, results) | {
         "alerts": [view["idea"] for view in records[-1]["views"] if results["drawdowns"].get(view["idea"], 0.0) >= settings["drawdown_sd"]],
-        "track": portfolio.track_record(records[-1]["views"], results["standalone"], weekly, end),
+        "track": portfolio.track_record([*records[-1]["views"], *closed], results["standalone"], closes, calendar),
+        "closed": [view | {"result": round(results["ideas"].get(view["idea"], 0.0), 2)} for view in closed],
         "missing_rates": carry.missing(rates, list(records[-1]["weights"]))})
     print(f"Ideas for {records[-1]['date']}: {len(records[-1]['views'])} views, {records[-1]['by']}, {len(records)} days stored")
 
