@@ -10,13 +10,23 @@ const dollars = (value) => (Math.round(value) === 0 ? "$0" : (value > 0 ? "+" : 
 const assetName = (symbol) => bySymbol[symbol]?.label ?? bySymbol[symbol]?.name ?? symbol;
 const paragraphs = (text) => text.split(/\n+/).filter(Boolean).map((part) => el("p", {}, part));
 
+/* Business days as the nearest round length: "8 days", "3 weeks", "5 months". */
+function length(days) {
+  const [count, unit] = days < 10 ? [days, "day"] : days < 44 ? [Math.round(days / 5), "week"] : [Math.round(days / 21.75), "month"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+/* An open view shows the latest expectation, from its last review on. A closed one shows the first, to set beside its return. */
+const expectation = (view) => (view.closed ? [view.first_move, view.first_horizon] : [view.expected_move, view.horizon_days]);
+
 function viewRow(view) {
+  const [move, horizon] = expectation(view);
   const tag = ideas.alerts.includes(view.idea) ? "In drawdown" : { new: "New", changed: "Conviction changed" }[view.status];
   const track = ideas.track[view.idea];
   return el("tr", { onclick: () => openView(view) },
     el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, `${view.idea}. ${view.name}`, tag && el("span", { class: "tag" }, tag), el("small", {}, view.reason))),
     el("td", { class: "move" }, view.basket ? `${view.legs.length} asset${view.legs.length === 1 ? "" : "s"}` : [view.long, view.short].filter(Boolean).map((symbol) => el("div", { class: "ticker" }, symbol))),
     view.conviction && el("td", { class: "move latest", "aria-label": `${view.conviction} out of 5` }, String(view.conviction)),
+    ideas.review !== "monthly" && [el("td", { class: "move" }, move == null ? "\u2014" : `${signed(move, 1)}%`), el("td", { class: "move" }, horizon == null ? "\u2014" : length(horizon))],
     el("td", { class: "move" }, day(view.opened)),
     view.closed && el("td", { class: "move" }, day(view.closed)),
     el("td", { class: "move" }, String(track?.days ?? 0)),
@@ -26,7 +36,7 @@ function viewRow(view) {
 }
 /* The open views, or the closed ones with their closing date. */
 function viewsTable(views, closed = false) {
-  const heads = [[ideas.id === "thematic" ? "Theme" : ideas.review === "monthly" ? "Group" : "View"], [views[0].basket ? "Holds" : "Ticker", "c-ticker"], ideas.review !== "monthly" && ["Conviction", "c-conviction"], ["Open since", "c-since"],
+  const heads = [[ideas.id === "thematic" ? "Theme" : ideas.review === "monthly" ? "Group" : "View"], [views[0].basket ? "Holds" : "Ticker", "c-ticker"], ideas.review !== "monthly" && ["Conviction", "c-conviction"], ideas.review !== "monthly" && ["Expected", "c-expected"], ideas.review !== "monthly" && ["Over", "c-over"], ["Open since", "c-since"],
     closed && ["Closed", "c-closed"], ["Days", "c-days"], !closed && ideas.hold_days && ["Days left", "c-days"], ["Return", "c-return"], ["Sharpe", "c-days"]];
   return el("div", { class: "wide", tabindex: "0", role: "region", "aria-label": `${closed ? "Historical views" : "Views"} table, scrolls sideways` },
     el("table", { class: `screen views${closed ? " closed" : ""}` }, headRow(heads.filter(Boolean)), el("tbody", {}, views.map(viewRow))));
@@ -244,7 +254,7 @@ function renderIdeas() {
     block(el("h2", {}, ideas.id === "thematic" ? "Themes" : byRule ? "Groups" : "Views"),
       views.length ? [el("p", { class: "muted small" }, byRule ? "Tap a group for what it holds." : `Conviction runs from 1, the lowest, to 5. Tap a ${ideas.id === "thematic" ? "theme for its basket and" : "view for"} the full reasoning.`),
         viewsTable(views),
-        el("p", { class: "muted small", style: "margin-top:8px" }, `Days are weekdays since the ${byRule ? "group" : "view"} opened. Return is the ${byRule ? "group" : "view"} on its own, ${views[0].basket ? "per dollar of its longs plus shorts" : "long less short at equal size"}, with dividends and interest but not its weight. Sharpe puts that return at a yearly rate and divides it by one-year volatility, so it swings widely in the first weeks.`)]
+        el("p", { class: "muted small", style: "margin-top:8px" }, `Days are weekdays since the ${byRule ? "group" : "view"} opened. Return is the ${byRule ? "group" : "view"} on its own, ${views[0].basket ? "per dollar of its longs plus shorts" : "long less short at equal size"}, with dividends and interest but not its weight. ${byRule ? "" : "Expected is the AI\u2019s own estimate of that return from its latest review on, over the time shown, so it is not a target since opening. "}Sharpe puts that return at a yearly rate and divides it by one-year volatility, so it swings widely in the first weeks.`)]
         : el("p", {}, "No view is compelling enough today, so the portfolio is empty."),
       removed.length > 0 && [el("h3", {}, "Removed today"), removed.map((item) => el("p", { class: "gone" }, el("strong", {}, `${item.idea}. ${item.name}. `), item.change))]),
     block(el("h2", {}, "Performance"), performancePart(),
@@ -259,7 +269,7 @@ function renderIdeas() {
       el("div", { class: "switch assets", role: "group", "aria-label": "Asset to highlight" }, Object.keys(ideas.timeline.amounts).map((symbol) => el("button", {
         "aria-pressed": String(symbol === picked.asset), onclick: () => { picked.asset = symbol; renderIdeas(); } }, assetName(symbol))))),
     !byRule && block(el("h2", {}, "Historical views"),
-      ideas.closed.length ? [el("p", { class: "muted small" }, "Closed views, the latest first. A view is sold at the close of its closing date, and its days, return and Sharpe stop there. Tap one for why it closed."), viewsTable(ideas.closed, true)]
+      ideas.closed.length ? [el("p", { class: "muted small" }, "Closed views, the latest first. A view is sold at the close of its closing date, and its days, return and Sharpe stop there. Expected is what the AI estimated when it opened the view. Tap one for why it closed."), viewsTable(ideas.closed, true)]
         : el("p", {}, "No view has closed yet.")) || "",
     block(el("h2", {}, "Download the data"), el("div", { class: "switch" },
       [["views", "Views"], ["weights", "Weights"], ["performance", "Performance"]].map(([name, words]) => el("button", { onclick: (event) => download(name, event.currentTarget) }, words))),
