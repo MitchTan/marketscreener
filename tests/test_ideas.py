@@ -263,3 +263,17 @@ def test_every_currency_has_a_rate_source():
     config = json.loads((ROOT / "config/carry.json").read_text())
     listed = {a["symbol"][:3] for _, a in assets(load_config()) if a["symbol"].endswith("SGD")}
     assert listed == {"USD", *config["bis"], *config["fixed"]}
+
+
+def test_track_record_ignores_weights_and_the_volatility_ratio():
+    calendar = weekdays(date(2026, 12, 21), date(2026, 12, 31))[:4]
+    pair = view(1, "A", "B", opened="2026-12-21") | {"long_weight": 0.3, "short_weight": -0.9, "weight": 0.9, "vol": 0.1}
+    short = view(2, "", "B", opened="2026-12-21") | {"short_weight": -0.2, "weight": 0.2, "vol": 0.1}
+    new = view(3, "A", opened="2026-12-24")
+    record = {"date": "2026-12-21", "notional": 1000, "weights": {"A": 0.3, "B": -1.1}, "views": [pair, short]}
+    out = portfolio.performance([record], {"A": [100, 110, 99, 105], "B": [50, 50, 51, 52]}, calendar)
+    track = portfolio.track_record([pair, short, new], out["standalone"], WEEKLY, calendar[-1])
+    assert set(track) == {"1", "2"} and track["1"]["days"] == 3  # the third opened today and has no return yet
+    assert track["1"]["return"] == pytest.approx(0.05 - 0.04) and track["2"]["return"] == pytest.approx(-0.04)
+    vol = portfolio.annual_vol([a - b for a, b in zip(WEEKLY["A"], WEEKLY["B"])])
+    assert track["1"]["sharpe"] == pytest.approx(0.01 * 261 / 3 / vol, abs=0.005)

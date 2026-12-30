@@ -405,6 +405,7 @@ def main() -> None:
     write_json(SITE_HISTORY / "ideas-data.json", texts)
     write_json(SITE_DATA / "ideas.json", for_page(records, results) | {
         "alerts": [view["idea"] for view in records[-1]["views"] if results["drawdowns"].get(view["idea"], 0.0) >= settings["drawdown_sd"]],
+        "track": portfolio.track_record(records[-1]["views"], results["standalone"], weekly, end),
         "missing_rates": carry.missing(rates, list(records[-1]["weights"]))})
     print(f"Ideas for {records[-1]['date']}: {len(records[-1]['views'])} views, {records[-1]['by']}, {len(records)} days stored")
 
