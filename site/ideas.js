@@ -193,11 +193,28 @@ function comparePart(block) {
     dates.length > 1 && block(el("h2", {}, "Return over time"), linesChart("Return over time", dates, lines, picked.line, nameOf, percent),
       el("div", { class: "switch assets", role: "group", "aria-label": "Portfolio to highlight" }, Object.keys(lines).map((id) => el("button", {
         "aria-pressed": String(id === picked.line), onclick: () => { picked.line = id; renderIdeas(); } }, nameOf(id))))),
+    comparison.days > 0 && block(el("h2", {}, "Turnover"),
+      statsTable(["Two-way", "Portfolio", "Ideas"], listed.filter((item) => stats[item.id]).map((item) => {
+        const { portfolio: total, ideas: byIdea } = stats[item.id].turnover;
+        return [item.name, whole(total), item.review === "monthly" || byIdea === null ? "\u2014" : whole(byIdea)];
+      })),
+      el("p", { class: "muted small", style: "margin-top:8px" }, `Over ${comparison.days} day${comparison.days === 1 ? "" : "s"}. Portfolio is buys plus sells as a share of the notional. Ideas is views opened plus closed over the average number held, whatever their size.`)),
     block(el("h2", {}, "How alike they are"),
       el("p", { class: "muted small" }, "Correlations if today\u2019s weights had been held for the past year. Near 1 means two portfolios are making the same bet, 0 means unrelated ones, and \u22121 opposite ones."),
       alikeTable(comparison.today),
       comparison.realised && [el("h3", {}, "In actual results"), el("p", { class: "muted small" }, `Correlations of daily returns over ${comparison.days} days.`), alikeTable(comparison.realised)]),
   ];
+}
+
+const whole = (value) => `${Math.round(value * 100).toLocaleString("en-SG")}%`;
+/* Two-way turnover so far, and at a yearly rate once there are enough days to give one. */
+function turnoverPart() {
+  const { days, portfolio: total, from_ideas: fromIdeas, from_sizing: fromSizing, ideas: byIdea, opened, closed, average_views: average } = ideas.turnover;
+  if (!days) return el("p", {}, "Turnover starts from the second day of trading. Building the portfolio on the first day does not count.");
+  const yearly = days >= portfolios.comparison.min_days, row = (name, value) => [name, value === null ? "\u2014" : whole(value), yearly && (value === null ? "\u2014" : whole(value * 261 / days))].filter((cell) => cell !== false);
+  const byRule = ideas.review === "monthly";
+  return [statsTable(["Two-way", `${days} day${days === 1 ? "" : "s"}`, yearly && "Yearly rate"].filter(Boolean), [row("Portfolio", total), ...(byRule ? [] : [row("\u2022 from changed ideas", fromIdeas), row("\u2022 from resizing", fromSizing), row("Ideas, ignoring size", byIdea)])]),
+    el("p", { class: "muted small", style: "margin-top:8px" }, `Portfolio turnover is buys plus sells as a share of ${plainDollars(ideas.notional)}, including trades back to target after prices move. ${byRule ? "" : `Idea turnover is ${opened} opened plus ${closed} closed, over ${average.toFixed(1)} held on average, so a large position counts the same as a small one. Replacing everything once is 200% for ideas, and twice the leverage for the portfolio. `}Building the portfolio on the first day does not count.${yearly ? "" : ` A yearly rate appears after ${portfolios.comparison.min_days} days.`}`)];
 }
 
 const reviewNote = () => ({
@@ -230,6 +247,7 @@ function renderIdeas() {
       removed.length > 0 && [el("h3", {}, "Removed today"), removed.map((item) => el("p", { class: "gone" }, el("strong", {}, `${item.idea}. ${item.name}. `), item.change))]),
     block(el("h2", {}, "Performance"), performancePart(),
       el("p", { class: "muted small" }, "Weights are traded at the close of their date and earn from the next day. Daily results are added up, not compounded. Includes dividends and the interest paid or earned to hold each position, but not trading or borrowing fees.")),
+    block(el("h2", {}, "Turnover"), turnoverPart()),
     views.length ? block(el("h2", {}, "How the views are sized"),
       el("p", { class: "muted small" }, `Equal risk weights (ERC) add up to 100% and give every view the same share of risk. Correlations are shrunk by 25% first. They are then multiplied by ${ideas.scale.toFixed(2)}${ideas.capped ? `, the most the ${ideas.max_leverage}x cap allows` : ` to reach ${share(ideas.target_vol, 0)} volatility`}. ${views[0].basket ? "Size is a basket\u2019s longs plus shorts, and the instruments inside it share its risk equally." : "In a long-short view, size is the short side, and the long side is the ratio times that, so both sides are equally volatile."}${byRule ? "" : " Conviction does not change the size."}`),
       sizingTable()) : "",

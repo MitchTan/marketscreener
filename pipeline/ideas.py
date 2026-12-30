@@ -438,8 +438,10 @@ def tables(records: list[dict], results: dict) -> dict[str, str]:
     return {
         "views": table(VIEW_COLUMNS, [row for r in records for v in r["views"] for row in view_rows(r, v)]),
         "weights": table(["date", "asset", "weight", "amount", "notional", "target_vol", "expected_vol", "scale"], [[r["date"], symbol, weight, r["amounts"][symbol], r["notional"], r["target_vol"], r["vol"], r["scale"]] for r in records for symbol, weight in r["weights"].items()]),
-        "performance": table(["date", "weights_date", "return", "profit", "price_profit", "dividends", "interest", "cumulative_return", "cumulative_profit"],
-                             [[row["date"], row["weights_date"], f"{row['return']:.8f}", *(f"{row[k]:.2f}" for k in ("profit", "price", "dividends", "interest")), f"{row['total_return']:.8f}", f"{row['total_profit']:.2f}"] for row in results["rows"]]),
+        "performance": table(["date", "weights_date", "return", "profit", "price_profit", "dividends", "interest", "cumulative_return", "cumulative_profit",
+                              "turnover", "turnover_from_ideas", "turnover_from_sizing", "views_opened", "views_closed", "views_held"],
+                             [[row["date"], row["weights_date"], f"{row['return']:.8f}", *(f"{row[k]:.2f}" for k in ("profit", "price", "dividends", "interest")), f"{row['total_return']:.8f}", f"{row['total_profit']:.2f}",
+                              *(f"{row[k]:.6f}" for k in ("turnover", "from_ideas", "from_sizing")), row["opened"], row["closed"], row["views_held"]] for row in results["rows"]]),
     }
 
 
@@ -453,6 +455,7 @@ def for_page(records: list[dict], results: dict) -> dict:
         "performance": {"dates": [row["date"] for row in results["rows"]], "profit": [round(row["total_profit"], 2) for row in results["rows"]],
                         "share": round(results["rows"][-1]["total_return"] * 100, 3) if results["rows"] else None,
                         "parts": {part: round(value, 2) for part, value in results["totals"].items()}},
+        "turnover": portfolio.turnover(results["rows"]),
     }
 
 

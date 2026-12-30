@@ -326,7 +326,8 @@ def test_all_weather_rebalances_monthly_and_when_its_groups_change(run):
 
 
 def test_portfolios_are_compared_from_the_day_all_have_started():
-    rows = lambda *returns, start=0: [{"date": day.isoformat(), "return": r} for day, r in zip(CALENDAR[start:], returns)]
+    idle = {"turnover": 0, "from_ideas": 0, "from_sizing": 0, "opened": 0, "closed": 0, "views_held": 1}
+    rows = lambda *returns, start=0: [idle | {"date": day.isoformat(), "return": r} for day, r in zip(CALENDAR[start:], returns)]
     out = portfolio.compare({"x": {"rows": rows(0, .5, .02, -.03, .01), "weights": {"A": 1.0}}, "y": {"rows": rows(0, .01, .01, -.01, start=1), "weights": {"A": -2.0}},
                              "z": {"rows": [], "weights": {}}}, WEEKLY)
     assert out["days"] == 3 and out["stats"]["x"]["return"] == pytest.approx(0) and out["stats"]["x"]["drawdown"] == pytest.approx(.03)
@@ -334,6 +335,21 @@ def test_portfolios_are_compared_from_the_day_all_have_started():
     long = [.01, -.02, .015, .005] * 6
     out = portfolio.compare({"x": {"rows": rows(0, *long), "weights": {}}, "y": {"rows": rows(0, *(-v for v in long)), "weights": {}}}, WEEKLY)
     assert out["realised"]["x"]["y"] == -1 and out["stats"]["x"]["sharpe"] == pytest.approx(statistics.mean(long) / statistics.stdev(long) * math.sqrt(261), abs=0.01)
+
+
+def test_turnover_is_two_way_and_split_into_ideas_and_sizing():
+    days = weekdays(date(2026, 12, 21), date(2026, 12, 24))
+    made = lambda day, **legs: {"date": day, "notional": 1000, "weights": {s: sum(w for name, (sym, w) in legs.items() if sym == s) for s in {sym for sym, _ in legs.values()}},
+                                "views": [{"idea": int(name[1:]), "long": sym, "short": "", "long_weight": w, "weight": w, "vol": .1} for name, (sym, w) in legs.items()]}
+    records = [made("2026-12-21", v1=("A", .5), v2=("B", .5)), made("2026-12-22", v1=("A", .5), v2=("B", .5)), made("2026-12-23", v1=("A", .4), v3=("C", .3))]
+    closes = {"A": [100, 110, 110, 110], "B": [100] * 4, "C": [100] * 4}
+    rows = portfolio.performance(records, closes, days)["rows"]
+    assert [row["turnover"] for row in rows] == pytest.approx([1, .05, .9, 0])  # A has grown to 0.55, then A -0.1, B -0.5, C +0.3
+    assert [row["from_ideas"] for row in rows] == pytest.approx([1, 0, .8, 0]) and rows[2]["from_sizing"] == pytest.approx(.1)
+    assert (rows[2]["opened"], rows[2]["closed"], rows[2]["views_held"]) == (1, 1, 2)
+    out = portfolio.turnover(rows)
+    assert out["days"] == 3 and out["portfolio"] == pytest.approx(.95) and out["ideas"] == pytest.approx(1)  # one opened, one closed, two held
+    assert portfolio.turnover(rows[:1])["days"] == 0 and portfolio.turnover([])["ideas"] is None
 
 
 def test_the_benchmark_uses_known_funds_and_every_brief_reaches_claude():

@@ -161,6 +161,9 @@ their sizes change.
 - **Views table.** Days are the weekdays after the opening date, holidays included. Return is the long leg's total return less the short leg's at equal
   size, without the volatility ratio or the weight. Sharpe is that return times 261 / days, divided by the one-year volatility of the same position.
   A view closes on the date of the first weights without it, which are traded at that close, and moves to the historical views table with its figures fixed.
+- **Turnover** is two-way and leaves out building the portfolio on the first day. Portfolio turnover is buys plus sells over the notional, measured from positions that
+  have moved with prices since the last trade. It is split into trades from views opened or closed and trades from resizing. Idea turnover ignores size: views opened plus views closed,
+  over the average number held. A theme is one view. `performance.csv` has the figures for each day, and its first row does include building the portfolio.
 - **Drawdowns.** When a view is 2 SD of its one-month return below its best point, Claude must argue against it before it may
   keep it, and its conviction cannot rise.
 
