@@ -156,7 +156,8 @@ their sizes change.
   and fund returns are in USD.
 - **Dividends and interest** are explained in `pipeline/carry.py`. Long funds pay the US overnight rate and short funds earn it. A long currency earns
   its own policy rate less the Singapore rate. Policy rates only approximate what currency forwards charge, above all for restricted currencies such
-  as the won, rupee and rupiah. Fees are left out. **Taiwan's rate is fixed in `config/carry.json` and needs an update when it changes.**
+  as the won, rupee and rupiah. Fees are left out. `config/carry.json` also
+  holds dated rates, used until the BIS feed gives a later one. **Those for Taiwan and China have no feed and need an update there when they change.**
 - **Views table.** Days are the weekdays after the opening date, holidays included. Return is the long leg's total return less the short leg's at equal
   size, without the volatility ratio or the weight. Sharpe is that return times 261 / days, divided by the one-year volatility of the same position.
   A view closes on the date of the first weights without it, which are traded at that close, and moves to the historical views table with its figures fixed.
