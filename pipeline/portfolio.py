@@ -148,6 +148,60 @@ def traded_on(records: list[dict], calendar: list[date]) -> dict[date, dict]:
     return out
 
 
+def trading(records: list[dict], closes: dict[str, list[float | None]], calendar: list[date]) -> list[dict]:
+    """What is traded at each close from the first one on, as shares of the notional.
+
+    turnover is two-way: buys plus sells, from positions that have moved with prices since the last trade. It is split into
+    from_ideas, for views opened or closed, and from_sizing, for everything else, including the room that other views make
+    for a new one. Where both touch an asset, its trade is shared out by the size of each part."""
+    trades, rows, held, views = traded_on(records, calendar), [], None, {}
+    for i, day in enumerate(calendar):
+        if held is not None:
+            for symbol in held:
+                now, before = (closes[symbol][i], closes[symbol][i - 1]) if closes.get(symbol) else (None, None)
+                if now and before:
+                    held[symbol] *= now / before
+                    for legs in views.values():
+                        if symbol in legs:
+                            legs[symbol] *= now / before
+        row = {"turnover": 0.0, "from_ideas": 0.0, "from_sizing": 0.0, "opened": 0, "closed": 0}
+        if day in trades:
+            new = {view["idea"]: positions(view) for view in trades[day]["views"]}
+            weights = dict(trades[day]["weights"])
+            opened, closed = new.keys() - views.keys(), views.keys() - new.keys()
+            by_ideas: dict[str, float] = {}
+            for sign, legs in [(1, new[idea]) for idea in opened] + [(-1, views[idea]) for idea in closed]:
+                for symbol, weight in legs.items():
+                    by_ideas[symbol] = by_ideas.get(symbol, 0.0) + sign * weight
+            for symbol in weights.keys() | (held or {}).keys():
+                trade = weights.get(symbol, 0.0) - (held or {}).get(symbol, 0.0)
+                ideas = by_ideas.get(symbol, 0.0)
+                sizing = trade - ideas
+                parts = abs(ideas) + abs(sizing)
+                row["turnover"] += abs(trade)
+                if parts:
+                    row["from_ideas"] += abs(trade) * abs(ideas) / parts
+                    row["from_sizing"] += abs(trade) * abs(sizing) / parts
+            row |= {"opened": len(opened), "closed": len(closed)}
+            held, views = weights, new
+        if held is not None:
+            rows.append(row | {"views_held": len(views)})
+    return rows
+
+
+def turnover(rows: list[dict]) -> dict:
+    """Totals after the first of these days, so building the portfolio does not count.
+
+    ideas ignores size: views opened plus views closed, over the average number held. Like portfolio turnover it is two-way,
+    so replacing every view once makes 200%. A theme is one view."""
+    rows, first = rows[1:], rows[:1]
+    average = statistics.mean(row["views_held"] for row in first + rows) if first else 0
+    changes = sum(row["opened"] + row["closed"] for row in rows)
+    return {"days": len(rows), "opened": sum(row["opened"] for row in rows), "closed": sum(row["closed"] for row in rows), "average_views": round(average, 2),
+            "ideas": round(changes / average, 6) if average else None} | {
+            name: round(sum(row[key] for row in rows), 6) for name, key in (("portfolio", "turnover"), ("from_ideas", "from_ideas"), ("from_sizing", "from_sizing"))}
+
+
 def performance(records: list[dict], closes: dict[str, list[float | None]], calendar: list[date], income=None) -> dict:
     """Daily profit of the published weights on the fixed notional, so days are added up and not compounded.
 
@@ -194,6 +248,8 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
         elif day in trades:
             rows.append(row(day, dict.fromkeys(totals, 0.0)))
         held = trades.get(day, held)
+    for made, traded in zip(rows, trading(records, closes, calendar), strict=True):
+        made.update(traded)
     standalone = {idea: sum(unit * (grown - 1) for unit, grown in legs.values()) for idea, legs in growth.items()}
     return {"rows": rows, "ideas": ideas, "drawdowns": drawdowns, "totals": totals, "standalone": standalone}
 
@@ -262,6 +318,7 @@ def compare(portfolios: dict[str, dict], weekly: dict[str, list[float]]) -> dict
         sd = statistics.stdev(returns) if enough else None
         stats[name] = {"return": round(path[-1], 6), "drawdown": round(worst, 6), "vol": round(sd * math.sqrt(YEAR), 6) if enough else None,
                        "sharpe": round(statistics.mean(returns) / sd * math.sqrt(YEAR), 2) if enough else None}
+        stats[name]["turnover"] = turnover(kept[name])
         lines[name] = [round(value, 6) for value in path]
     expected = {name: [sum(weight * week for weight, week in zip(item["weights"].values(), weeks)) for weeks in zip(*(weekly[s] for s in item["weights"]))]
                 if item["weights"] and item["weights"].keys() <= weekly.keys() else None for name, item in portfolios.items()}
