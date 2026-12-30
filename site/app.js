@@ -638,7 +638,9 @@ function renderChips() {
   }
   if (state.view === "ideas") {
     $("chips").setAttribute("aria-label", "Portfolio");
-    $("chips").replaceChildren(...[{ id: "compare", name: "Compare" }, ...(portfolios?.portfolios ?? [])].map(({ id, name }) => chip(name, picked.portfolio === id, () => openPortfolio(id))));
+    $("chips").replaceChildren(...[...(portfolios?.portfolios ?? []), { id: "compare", name: "Compare" }].map(({ id, name }) => chip(name, picked.portfolio === id, () => openPortfolio(id))));
+    const chosen = $("chips").querySelector('[aria-pressed="true"]');
+    if (chosen) $("chips").scrollLeft = chosen.offsetLeft - ($("chips").clientWidth - chosen.offsetWidth) / 2;
     return;
   }
   $("chips").setAttribute("aria-label", "Asset class");
