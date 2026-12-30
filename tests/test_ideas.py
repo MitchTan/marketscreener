@@ -167,7 +167,7 @@ def test_briefing_text_is_read_whatever_its_sections_are_called(tmp_path):
     assert "Story" in text and "2026-12-24: Older. Then." in text and "Same one." not in text and "no" not in text.split()
 
 
-SETTINGS = {"notional": 100_000, "target_vol": 0.1, "max_leverage": 2, "correlation_shrink": 0.25, "drawdown_sd": 2,
+SETTINGS = {"start": "s", "notional": 100_000, "target_vol": 0.1, "max_leverage": 2, "correlation_shrink": 0.25, "drawdown_sd": 2,
             "all_weather": [{"name": "One", "why": "w", "assets": ["A", "B"]}, {"name": "Two", "why": "w", "assets": ["C", "GONE"]}]}
 STYLE = {style.id: style for style in styles.STYLES}
 
@@ -208,7 +208,7 @@ def run(tmp_path, monkeypatch):
 def test_a_failed_call_keeps_the_views_and_updates_their_sizes(run):
     pages, _, _ = run("2026-12-30", "2026-12-29")
     assert list(pages) == ["weather"]  # the only one that needs no answer
-    ideas.write_json(run.folder / "p/days.json", {"next_id": 3, "days": [record("2026-12-30", view(1, "A", "B"), view(2, "C"))]})
+    ideas.write_json(run.folder / "p/days.json", {"next_id": 3, "start": "s", "days": [record("2026-12-30", view(1, "A", "B"), view(2, "C"))]})
     page = run("2027-01-01", "2026-12-31")[0]["macro"]
     assert page["by"] == "carried" and page["date"] == "2027-01-01" and len(page["views"]) == 2 and len(page["timeline"]["dates"]) == 2
     pages, _, seen = run("2027-01-01", "2026-12-31", macro=answer([{"idea": 1}, {"idea": 2, "holds": False}], [{"long": "D"}]))  # the retry replaces the carried day
@@ -554,3 +554,16 @@ def test_archive_files_are_encrypted_one_by_one(tmp_path, monkeypatch):
     assert sealed.name == "2026-12-31T000000Z.enc"
     assert list(json.loads(vault.decrypt(sealed.read_bytes(), "correct horse battery"))) == ["data/archive/2026-12-31T000000Z.json"]
     assert tmp_path / "data/archive/2026-12-31T000000Z.json" in vault.stored_files()
+
+
+def test_a_new_start_date_begins_an_empty_record_and_keeps_the_old_one(run):
+    first = {"macro": answer(new=[{"long": "A"}, {"long": "B"}]), "horizon": style_answer(new=[{"long": ["C"]}])}
+    run("2026-12-30", "2026-12-29", **first)
+    old = json.loads((run.folder / "p/days.json").read_text())
+    ideas.write_json(run.folder / "config/ideas.json", SETTINGS | {"start": "2026-12-30"})
+    pages, _, seen = run("2026-12-30", "2026-12-29", macro=answer(new=[{"long": "D"}]))  # Long Horizon fails this time
+    assert "The portfolio is empty" in dict(seen)["macro"] and [(v["idea"], v["long"]) for v in pages["macro"]["views"]] == [(1, "D")]
+    assert "horizon" not in pages and pages["weather"]["date"] == "2026-12-30"
+    pages, _, seen = run("2026-12-30", "2026-12-29", **first)
+    assert [who for who, _ in seen] == ["sentiment", "horizon", "thematic", "contrarian"] and len(pages["horizon"]["views"]) == 1 and len(pages["macro"]["views"]) == 1
+    assert json.loads((run.folder / "p/before-2026-12-30-days.json").read_text()) == old

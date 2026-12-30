@@ -1,4 +1,5 @@
 {
+ "start": "2026-12-30",
  "notional": 100000,
  "target_vol": 0.10,
  "max_leverage": 2,

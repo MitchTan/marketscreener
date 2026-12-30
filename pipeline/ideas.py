@@ -633,9 +633,23 @@ def update(style: Style, store: dict, market: Market, income, settings: dict) ->
     return {"page": page, "rows": results["rows"], "weights": last["weights"]}
 
 
+def open_store(style: Style, start: str) -> dict:
+    """The portfolio's record. A new start date in config/ideas.json begins an empty one, and the old one is kept beside it."""
+    path = FOLDER / f"{style.prefix}days.json"
+    store = read_json(path, {"next_id": 1, "days": [], "start": start})
+    if store.get("start") == start:
+        return store
+    fill_versions(style, store["days"])
+    old = path.with_name(f"before-{start}-{path.name}")
+    if not old.exists():
+        write_json(old, store)
+    print(f"{style.name}: a new record starts, and the {len(store['days'])} days before it are in {old.name}")
+    return {"next_id": 1, "days": [], "start": start}
+
+
 def main() -> None:
     market, settings = Market(datetime.now(timezone.utc)), read_json(ROOT / "config" / "ideas.json")
-    stores = {style.id: read_json(FOLDER / f"{style.prefix}days.json", {"next_id": 1, "days": []}) for style in STYLES}
+    stores = {style.id: open_store(style, settings["start"]) for style in STYLES}
     held = sorted({symbol for store in stores.values() for record in store["days"] for symbol in record["weights"]})
     rates = carry.update(held, market.now.date())
     income = carry.income(rates, market.closes, market.calendar)
