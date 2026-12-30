@@ -166,19 +166,34 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
     return {"rows": rows, "ideas": ideas, "drawdowns": drawdowns, "totals": totals, "standalone": standalone}
 
 
-def track_record(views: list[dict], standalone: dict[int, float], weekly: dict[str, list[float]], end: date) -> dict[str, dict]:
+def track_record(views: list[dict], standalone: dict[int, float], closes: dict[str, list[float | None]], calendar: list[date]) -> dict[str, dict]:
     """Days open, standalone return and Sharpe ratio of each view that has a return.
 
-    Days are the weekdays after the opening date. The Sharpe ratio is the return so far at a yearly rate, over the last year's volatility of the same
-    long less short position, measured like every other volatility here."""
+    Days are the weekdays after the opening date, up to the closing date if the view has one. The Sharpe ratio is the return at a yearly rate, over the
+    volatility of the same long less short position in the year up to then, measured like every other volatility here."""
     out = {}
     for view in views:
+        end = min(date.fromisoformat(view.get("closed") or calendar[-1].isoformat()), calendar[-1])
         days = len(weekdays(date.fromisoformat(view["opened"]), end)) - 1
         if view["idea"] not in standalone or days < 1:
             continue
-        zeros = [0.0] * len(weekly[view["long"] or view["short"]])
-        long, short = (weekly[view[leg]] if view[leg] else zeros for leg in ("long", "short"))
-        made = standalone[view["idea"]]
-        vol = annual_vol([a - b for a, b in zip(long, short, strict=True)])
+        until = sum(day <= end for day in calendar)
+        long, short = (weekly_returns(closes[view[leg]][:until]) if closes.get(view[leg]) else None for leg in ("long", "short"))
+        if not (long or short) or any(view[leg] and not returns for leg, returns in (("long", long), ("short", short))):
+            continue
+        made, zeros = standalone[view["idea"]], [0.0] * len(long or short)
+        vol = annual_vol([a - b for a, b in zip(long or zeros, short or zeros, strict=True)])
         out[str(view["idea"])] = {"days": days, "return": round(made, 6), "sharpe": round(made * YEAR / days / vol, 2)}
     return out
+
+
+def closed_views(records: list[dict]) -> list[dict]:
+    """Every view that is no longer held, as it last stood, with the latest closed first. A view closes on the date of
+    the first weights without it, and those are traded at that day's close."""
+    out = {}
+    for before, after in zip(records, records[1:]):
+        held, why = {view["idea"] for view in after["views"]}, {item["idea"]: item["change"] for item in after["removed"]}
+        for view in before["views"]:
+            if view["idea"] not in held:
+                out[view["idea"]] = view | {"closed": after["date"], "change": why.get(view["idea"], ""), "status": "closed"}
+    return sorted(out.values(), key=lambda view: (view["closed"], view["idea"]), reverse=True)

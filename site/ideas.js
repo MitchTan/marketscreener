@@ -18,20 +18,27 @@ function viewRow(view) {
     el("td", { class: "move" }, [view.long, view.short].filter(Boolean).map((symbol) => el("div", { class: "ticker" }, symbol))),
     el("td", { class: "move latest", "aria-label": `${view.conviction} out of 5` }, String(view.conviction)),
     el("td", { class: "move" }, day(view.opened)),
+    view.closed && el("td", { class: "move" }, day(view.closed)),
     el("td", { class: "move" }, String(track?.days ?? 0)),
     el("td", { class: "move latest" }, track ? `${signed(track.return * 100, 1)}%` : "\u2014"),
     el("td", { class: "move" }, track ? signed(track.sharpe, 1) : "\u2014"));
 }
+/* The open views, or the closed ones with their closing date. */
+function viewsTable(views, closed = false) {
+  const heads = [["View"], ["Ticker", "c-ticker"], ["Conviction", "c-conviction"], ["Open since", "c-since"], closed && ["Closed", "c-closed"], ["Days", "c-days"], ["Return", "c-return"], ["Sharpe", "c-days"]];
+  return el("div", { class: "wide", tabindex: "0", role: "region", "aria-label": `${closed ? "Historical views" : "Views"} table, scrolls sideways` },
+    el("table", { class: `screen views${closed ? " closed" : ""}` }, headRow(heads.filter(Boolean)), el("tbody", {}, views.map(viewRow))));
+}
 function openView(view) {
-  const result = ideas.results[view.idea], size = (weight) => dollars(weight * ideas.notional);
-  openChartSheet(`${view.idea}. ${view.name}`, `Opened ${day(view.opened)} \u00b7 conviction ${view.conviction} out of 5`,
+  const result = view.closed ? view.result : ideas.results[view.idea], size = (weight) => dollars(weight * ideas.notional);
+  openChartSheet(`${view.idea}. ${view.name}`, `Opened ${day(view.opened)}${view.closed ? ` \u00b7 closed ${day(view.closed)}` : ""} \u00b7 conviction ${view.conviction} out of 5`,
     el("p", { class: "lead-in" }, view.reason),
-    view.status !== "new" && view.change && el("p", {}, el("strong", {}, "Latest review: "), view.change),
+    view.status !== "new" && view.change && el("p", {}, el("strong", {}, view.closed ? "Why it closed: " : "Latest review: "), view.change),
     view.challenge && el("p", {}, el("strong", {}, "Case against: "), view.challenge),
     paragraphs(view.commentary),
     el("p", {}, el("strong", {}, "Wrong if: "), view.wrong_if),
-    statsTable(["Position", "Ticker", "Amount"], [view.long && ["Long", view.long, size(view.long_weight)], view.short && ["Short", view.short, size(view.short_weight)]].filter(Boolean)),
-    el("p", { class: "muted small" }, result === undefined ? "No result yet. The first return is that of the day after the view is traded." : `Result since it opened: ${dollars(result)}. It is ${ideas.drawdowns[view.idea].toFixed(1)} SD below its best point.`),
+    statsTable(["Position", "Ticker", view.closed ? "Last amount" : "Amount"], [view.long && ["Long", view.long, size(view.long_weight)], view.short && ["Short", view.short, size(view.short_weight)]].filter(Boolean)),
+    el("p", { class: "muted small" }, result === undefined ? "No result yet. The first return is that of the day after the view is traded." : view.closed ? `Result in the portfolio: ${dollars(result)}.` : `Result since it opened: ${dollars(result)}. It is ${ideas.drawdowns[view.idea].toFixed(1)} SD below its best point.`),
     view.sources.length > 0 && [el("h3", {}, "Sources"), el("ul", { class: "stories" }, view.sources.map((item) => el("li", {},
       el("a", { href: safeLink(item.link), target: "_blank", rel: "noopener noreferrer" }, el("span", { class: "t" }, item.title),
         el("small", {}, [item.source, item.time && day(item.time.slice(0, 10))].filter(Boolean).join(" \u00b7 "))))))]);
@@ -139,8 +146,7 @@ function renderIdeas() {
       weightsTable()) : "",
     block(el("h2", {}, "Views"),
       views.length ? [el("p", { class: "muted small" }, "Conviction runs from 1, the lowest, to 5. Tap a view for the full reasoning."),
-        el("div", { class: "wide", tabindex: "0", role: "region", "aria-label": "Views table, scrolls sideways" }, el("table", { class: "screen views" },
-          headRow([["View"], ["Ticker", "c-ticker"], ["Conviction", "c-conviction"], ["Open since", "c-since"], ["Days", "c-days"], ["Return", "c-return"], ["Sharpe", "c-days"]]), el("tbody", {}, views.map(viewRow)))),
+        viewsTable(views),
         el("p", { class: "muted small", style: "margin-top:8px" }, "Days are weekdays since the view opened. Return is the view on its own, long less short at equal size, with dividends and interest but not its weight. Sharpe puts that return at a yearly rate and divides it by one-year volatility, so it swings widely in the first weeks.")]
         : el("p", {}, "No view is compelling enough today, so the portfolio is empty."),
       removed.length > 0 && [el("h3", {}, "Removed in this review"), removed.map((item) => el("p", { class: "gone" }, el("strong", {}, `${item.idea}. ${item.name}. `), item.change))]),
@@ -154,6 +160,9 @@ function renderIdeas() {
       weightsChart(),
       el("div", { class: "switch assets", role: "group", "aria-label": "Asset to highlight" }, Object.keys(ideas.timeline.amounts).map((symbol) => el("button", {
         "aria-pressed": String(symbol === picked.asset), onclick: () => { picked.asset = symbol; renderIdeas(); } }, assetName(symbol))))),
+    block(el("h2", {}, "Historical views"),
+      ideas.closed.length ? [el("p", { class: "muted small" }, "Closed views, the latest first. A view is sold at the close of its closing date, and its days, return and Sharpe stop there. Tap one for why it closed."), viewsTable(ideas.closed, true)]
+        : el("p", {}, "No view has closed yet.")),
     block(el("h2", {}, "Download the data"), el("div", { class: "switch" },
       [["views", "Views"], ["weights", "Weights"], ["performance", "Performance"]].map(([name, words]) => el("button", { onclick: (event) => download(name, event.currentTarget) }, words))),
       el("p", { class: "muted small", style: "margin-top:8px" }, "CSV files with every day so far.")));

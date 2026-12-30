@@ -266,14 +266,31 @@ def test_every_currency_has_a_rate_source():
 
 
 def test_track_record_ignores_weights_and_the_volatility_ratio():
-    calendar = weekdays(date(2026, 12, 21), date(2026, 12, 31))[:4]
+    year, history = weekdays(date(2025, 1, 1), date(2026, 12, 24)), {}
+    for i, symbol in enumerate("AB"):
+        history[symbol] = [100 + 10 * math.sin(k * (0.7 + i)) for k in range(len(year))]
+    calendar = year[-4:]
     pair = view(1, "A", "B", opened="2026-12-21") | {"long_weight": 0.3, "short_weight": -0.9, "weight": 0.9, "vol": 0.1}
     short = view(2, "", "B", opened="2026-12-21") | {"short_weight": -0.2, "weight": 0.2, "vol": 0.1}
     new = view(3, "A", opened="2026-12-24")
     record = {"date": "2026-12-21", "notional": 1000, "weights": {"A": 0.3, "B": -1.1}, "views": [pair, short]}
     out = portfolio.performance([record], {"A": [100, 110, 99, 105], "B": [50, 50, 51, 52]}, calendar)
-    track = portfolio.track_record([pair, short, new], out["standalone"], WEEKLY, calendar[-1])
+    track = portfolio.track_record([pair, short, new], out["standalone"], history, year)
     assert set(track) == {"1", "2"} and track["1"]["days"] == 3  # the third opened today and has no return yet
     assert track["1"]["return"] == pytest.approx(0.05 - 0.04) and track["2"]["return"] == pytest.approx(-0.04)
-    vol = portfolio.annual_vol([a - b for a, b in zip(WEEKLY["A"], WEEKLY["B"])])
+    weekly = [portfolio.weekly_returns(history[symbol]) for symbol in "AB"]
+    vol = portfolio.annual_vol([a - b for a, b in zip(*weekly)])
     assert track["1"]["sharpe"] == pytest.approx(0.01 * 261 / 3 / vol, abs=0.005)
+    closed = portfolio.track_record([short | {"closed": "2026-12-23"}], out["standalone"], history, year)["2"]
+    vol = portfolio.annual_vol(portfolio.weekly_returns(history["B"][:-1]))
+    assert closed["days"] == 2 and closed["sharpe"] == pytest.approx(-0.04 * 261 / 2 / vol, abs=0.005)
+
+
+def test_closed_views_are_listed_latest_first_and_stop_earning():
+    days = [record("2026-12-21", view(1, "A"), view(2, "B")), record("2026-12-22", view(2, "B"), view(3, "C")), record("2026-12-24", view(3, "C"))]
+    days[1]["removed"] = [{"idea": 1, "name": "view 1", "opened": "2026-12-01", "change": "faded"}]
+    closed = portfolio.closed_views(days)
+    assert [(v["idea"], v["closed"], v["change"]) for v in closed] == [(2, "2026-12-24", ""), (1, "2026-12-22", "faded")]
+    calendar = weekdays(date(2026, 12, 21), date(2026, 12, 24))
+    out = portfolio.performance(days, {"A": [100, 110, 200, 300], "B": [50, 50, 50, 55], "C": [10, 10, 10, 10]}, calendar)
+    assert out["standalone"][1] == pytest.approx(0.1) and out["standalone"][2] == pytest.approx(0.1)  # the closing day still counts
