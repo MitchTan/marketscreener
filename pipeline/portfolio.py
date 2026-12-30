@@ -5,6 +5,9 @@ vol(short) / vol(long), so that both legs are equally volatile, and the view's r
 multiplier x long return - short return. An equal risk contribution (ERC) portfolio then sizes the views,
 and the whole portfolio is scaled to a target volatility on a notional that is the same every day.
 
+A view can also be a basket: {symbol: 1 for long, -1 for short}. Its instruments get an equal risk contribution inside it,
+and it then counts as one view, sized by its longs plus shorts.
+
 Timing: weights dated D are made from the close before D and traded at the close of D, so the
 first return they earn is that of the next day.
 """
@@ -33,8 +36,35 @@ def annual_vol(returns: list[float]) -> float:
     return statistics.stdev(returns) * math.sqrt(ANNUAL)
 
 
-def measure(view: dict, weekly: dict[str, list[float]]) -> dict:
-    """The view's sizes and its weekly returns. multiplier scales the long leg."""
+def symbols(view: dict) -> set[str]:
+    """Every asset the view holds."""
+    return {view["long"], view["short"], *view.get("basket", {})} - {""}
+
+
+def positions(view: dict) -> dict[str, float]:
+    """{asset: weight} of a view that has been sized."""
+    if "basket" in view:
+        return {leg["symbol"]: leg["weight"] for leg in view["legs"]}
+    return {view[leg]: view[f"{leg}_weight"] for leg in ("long", "short") if view[leg]}
+
+
+def units(view: dict) -> dict[str, float]:
+    """What the view holds on its own, whatever its weight: 1 long and 1 short, or a basket whose longs and shorts add up to 1."""
+    if "basket" not in view:
+        return {view[leg]: sign for leg, sign in (("long", 1.0), ("short", -1.0)) if view[leg]}
+    held = positions(view)
+    total = sum(map(abs, held.values()))
+    return {symbol: weight / total for symbol, weight in held.items()}
+
+
+def measure(view: dict, weekly: dict[str, list[float]], shrink: float = 0.0) -> dict:
+    """The view's sizes and its weekly returns. multiplier scales the long leg, and units is what one unit of the view holds."""
+    if basket := view.get("basket"):
+        signed = [[side * value for value in weekly[symbol]] for symbol, side in basket.items()]
+        shares = erc(covariance(signed, shrink))
+        returns = [sum(share * value for share, value in zip(shares, week)) for week in zip(*signed, strict=True)]
+        return {"long_vol": None, "short_vol": None, "multiplier": 1.0, "vol": annual_vol(returns), "returns": returns,
+                "units": {symbol: share * side for share, (symbol, side) in zip(shares, basket.items())}}
     long, short = (weekly[view[leg]] if view[leg] else None for leg in ("long", "short"))
     long_vol, short_vol = (annual_vol(leg) if leg else None for leg in (long, short))
     if long and short:
@@ -42,7 +72,8 @@ def measure(view: dict, weekly: dict[str, list[float]]) -> dict:
         returns = [multiplier * a - b for a, b in zip(long, short, strict=True)]
     else:
         multiplier, returns = 1.0, long or [-value for value in short]
-    return {"long_vol": long_vol, "short_vol": short_vol, "multiplier": multiplier, "vol": annual_vol(returns), "returns": returns}
+    return {"long_vol": long_vol, "short_vol": short_vol, "multiplier": multiplier, "vol": annual_vol(returns), "returns": returns,
+            "units": {symbol: unit for symbol, unit in ((view["long"], multiplier), (view["short"], -1.0)) if symbol}}
 
 
 def covariance(series: list[list[float]], shrink: float = 0.0) -> list[list[float]]:
@@ -79,15 +110,14 @@ def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, n
     figures = {"notional": notional, "target_vol": target_vol, "max_leverage": max_leverage, "correlation_shrink": shrink}
     if not views:
         return figures | {"weights": {}, "amounts": {}, "vol": 0.0, "scale": 0.0, "capped": False, "gross": 0.0, "net": 0.0}
-    measured = [measure(view, weekly) for view in views]
+    measured = [measure(view, weekly, shrink) for view in views]
     cov = covariance([m["returns"] for m in measured], shrink)
     shares = erc(cov)
     total = math.sqrt(sum(a * b * cov[i][j] for i, a in enumerate(shares) for j, b in enumerate(shares)))
     exposure: dict[str, float] = {}
     for view, m, share in zip(views, measured, shares):
-        for symbol, part in ((view["long"], share * m["multiplier"]), (view["short"], -share)):
-            if symbol:
-                exposure[symbol] = exposure.get(symbol, 0.0) + part
+        for symbol, unit in m["units"].items():
+            exposure[symbol] = exposure.get(symbol, 0.0) + share * unit
     gross = sum(map(abs, exposure.values()))
     wanted, allowed = target_vol / total, max_leverage / gross if gross else math.inf
     scale = min(wanted, allowed)
@@ -98,9 +128,10 @@ def size(views: list[dict], weekly: dict[str, list[float]], target_vol: float, n
         view["risk"] = round(share * sum(cov[i][j] * shares[j] for j in range(len(shares))) / total ** 2, 4)
         view["long_weight"] = round(scale * share * m["multiplier"], 6) if view["long"] else None
         view["short_weight"] = round(-scale * share, 6) if view["short"] else None
-        for leg in ("long", "short"):
-            if view[leg]:
-                weights[view[leg]] = weights.get(view[leg], 0.0) + view[f"{leg}_weight"]
+        if "basket" in view:
+            view["legs"] = [{"symbol": symbol, "weight": round(scale * share * unit, 6), "vol": round(annual_vol(weekly[symbol]), 6)} for symbol, unit in m["units"].items()]
+        for symbol, weight in positions(view).items():
+            weights[symbol] = weights.get(symbol, 0.0) + weight
     weights = {symbol: round(weight, 6) for symbol, weight in sorted(weights.items(), key=lambda item: -item[1])}
     amounts = {symbol: round(weight * notional, 2) for symbol, weight in weights.items()}
     return figures | {"weights": weights, "amounts": amounts, "vol": round(scale * total, 6), "scale": round(scale, 6), "capped": allowed < wanted, "gross": round(sum(map(abs, weights.values())), 6), "net": round(sum(weights.values()), 6)}
@@ -123,7 +154,7 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
     income(asset, i) gives the dividends and net interest of a long position on day i. Trading costs are left out.
     ideas holds each view's profit since it opened, and drawdowns how far each is below its best point so far, in SDs
     of its one-month return. standalone is the return of holding each view on its own: the long leg's total return
-    less the short leg's, at equal size on the day it opened, whatever its weight."""
+    less the short leg's, at equal size on the day it opened, whatever its weight. A basket's is per dollar of longs plus shorts."""
     trades = traded_on(records, calendar)
     held, rows, ideas, drawdowns, growth = None, [], {}, {}, {}
     totals, paths = {"price": 0.0, "dividends": 0.0, "interest": 0.0}, {}
@@ -149,11 +180,12 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
             rows.append(row(day, {name: sum(weight * parts[symbol][k] for symbol, weight in held["weights"].items()) for k, name in enumerate(totals)}))
             for view in held["views"]:
                 idea = view["idea"]
-                made = {leg: sum(parts.get(view[leg]) or earned(view[leg], i)) for leg in ("long", "short") if view[leg]}
-                gain = sum(view[f"{leg}_weight"] * value for leg, value in made.items())
-                legs = growth.setdefault(idea, dict.fromkeys(made, 1.0))
-                for leg, value in made.items():
-                    legs[leg] *= 1 + value
+                weights = positions(view)
+                made = {symbol: sum(parts.get(symbol) or earned(symbol, i)) for symbol in weights}
+                gain = sum(weights[symbol] * value for symbol, value in made.items())
+                legs = growth.setdefault(idea, {symbol: [unit, 1.0] for symbol, unit in units(view).items()})
+                for symbol in legs:
+                    legs[symbol][1] *= 1 + made.get(symbol, 0.0)
                 ideas[idea] = ideas.get(idea, 0.0) + gain * held["notional"]
                 now, best = paths.get(idea, (0.0, 0.0))
                 now += gain / view["weight"]
@@ -162,7 +194,7 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
         elif day in trades:
             rows.append(row(day, dict.fromkeys(totals, 0.0)))
         held = trades.get(day, held)
-    standalone = {idea: legs.get("long", 1.0) - legs.get("short", 1.0) for idea, legs in growth.items()}
+    standalone = {idea: sum(unit * (grown - 1) for unit, grown in legs.values()) for idea, legs in growth.items()}
     return {"rows": rows, "ideas": ideas, "drawdowns": drawdowns, "totals": totals, "standalone": standalone}
 
 
@@ -178,11 +210,11 @@ def track_record(views: list[dict], standalone: dict[int, float], closes: dict[s
         if view["idea"] not in standalone or days < 1:
             continue
         until = sum(day <= end for day in calendar)
-        long, short = (weekly_returns(closes[view[leg]][:until]) if closes.get(view[leg]) else None for leg in ("long", "short"))
-        if not (long or short) or any(view[leg] and not returns for leg, returns in (("long", long), ("short", short))):
+        legs = [(unit, weekly_returns(closes[symbol][:until]) if closes.get(symbol) else None) for symbol, unit in units(view).items()]
+        if any(returns is None for _, returns in legs):
             continue
-        made, zeros = standalone[view["idea"]], [0.0] * len(long or short)
-        vol = annual_vol([a - b for a, b in zip(long or zeros, short or zeros, strict=True)])
+        made = standalone[view["idea"]]
+        vol = annual_vol([sum(unit * value for (unit, _), value in zip(legs, week)) for week in zip(*(returns for _, returns in legs), strict=True)])
         out[str(view["idea"])] = {"days": days, "return": round(made, 6), "sharpe": round(made * YEAR / days / vol, 2)}
     return out
 
@@ -197,3 +229,42 @@ def closed_views(records: list[dict]) -> list[dict]:
             if view["idea"] not in held:
                 out[view["idea"]] = view | {"closed": after["date"], "change": why.get(view["idea"], ""), "status": "closed"}
     return sorted(out.values(), key=lambda view: (view["closed"], view["idea"]), reverse=True)
+
+
+MIN_DAYS = 20  # daily returns needed before a Sharpe ratio or a correlation between portfolios is shown
+
+
+def matrix(series: dict[str, list[float] | None]) -> dict[str, dict[str, float | None]]:
+    """Correlations between named series. None where one is missing or never moves."""
+    usable = {name for name, values in series.items() if values and len(values) > 1 and max(values) > min(values)}
+    return {a: {b: round(statistics.correlation(series[a], series[b]), 2) if {a, b} <= usable else None for b in series} for a in series}
+
+
+def compare(portfolios: dict[str, dict], weekly: dict[str, list[float]]) -> dict:
+    """Portfolios side by side, from the first day that all of those with results have one, so nobody gets a head start.
+
+    portfolios is {name: {"rows": performance rows, "weights": the latest weights}}. today is how alike the latest weights
+    would have moved over the past year, which is known from the first day. realised needs MIN_DAYS of results."""
+    started = {name: item["rows"] for name, item in portfolios.items() if item["rows"]}
+    start = max((rows[0]["date"] for rows in started.values()), default=None)
+    kept = {name: [row for row in rows if row["date"] >= start] for name, rows in started.items()}
+    daily = {name: [row["return"] for row in rows[1:]] for name, rows in kept.items()}  # nothing is earned on the first day
+    stats, lines = {}, {}
+    for name, returns in daily.items():
+        path = [0.0]
+        for value in returns:
+            path.append(path[-1] + value)
+        best, worst = 0.0, 0.0
+        for value in path:
+            best = max(best, value)
+            worst = max(worst, best - value)
+        enough = len(returns) >= MIN_DAYS and max(returns) > min(returns)
+        sd = statistics.stdev(returns) if enough else None
+        stats[name] = {"return": round(path[-1], 6), "drawdown": round(worst, 6), "vol": round(sd * math.sqrt(YEAR), 6) if enough else None,
+                       "sharpe": round(statistics.mean(returns) / sd * math.sqrt(YEAR), 2) if enough else None}
+        lines[name] = [round(value, 6) for value in path]
+    expected = {name: [sum(weight * week for weight, week in zip(item["weights"].values(), weeks)) for weeks in zip(*(weekly[s] for s in item["weights"]))]
+                if item["weights"] and item["weights"].keys() <= weekly.keys() else None for name, item in portfolios.items()}
+    days = len(next(iter(daily.values()), []))
+    return {"dates": [row["date"] for row in next(iter(kept.values()), [])], "days": days, "min_days": MIN_DAYS, "stats": stats, "lines": lines, "today": matrix(expected),
+            "realised": matrix({name: daily.get(name) for name in portfolios}) if days >= MIN_DAYS else None}

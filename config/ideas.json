@@ -4,6 +4,12 @@
  "max_leverage": 2,
  "correlation_shrink": 0.25,
  "drawdown_sd": 2,
+ "all_weather": [
+  {"name": "Equities", "why": "gains from strong growth", "assets": ["SPY", "EWG", "EWJ", "MCHI"]},
+  {"name": "Government bonds", "why": "gains when growth or inflation falls", "assets": ["IEF", "TLT", "TIP", "IGOV"]},
+  {"name": "Gold", "why": "gains when trust in money falls", "assets": ["GLD"]},
+  {"name": "Other commodities", "why": "gains from rising inflation", "assets": ["CPER", "BNO", "DBA"]}
+ ],
  "themes": [
   {"name": "US economy", "news": "US economy inflation jobs outlook"},
   {"name": "Federal Reserve", "news": "Federal Reserve interest rates outlook"},

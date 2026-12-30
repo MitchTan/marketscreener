@@ -47,7 +47,7 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | News | `python -m pipeline.news` | `site/data/news.json` |
 | Econ | `python -m pipeline.macro` | `data/macro.json`, `site/data/macro.json` and one history file per line |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
-| AI Portfolio | `python -m pipeline.ideas` | `data/portfolio/days.json`, three CSV files beside it, and `site/data/ideas.json` |
+| AI Portfolio | `python -m pipeline.ideas` | `data/portfolio/days.json` and one like it for each other style, three CSV files for each, and `site/data/ideas.json` |
 | Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |
 
 Prices come from Twelve Data, whose free plan is for personal use only. Local indices and futures come from Yahoo Finance's
@@ -115,6 +115,24 @@ The maturities, inflation measures and futures contracts are listed in `config/m
 - The Atlanta Fed and Cleveland Fed data are for personal, noncommercial use.
 
 ## AI Portfolio
+
+The tab compares six portfolios that differ in style. `pipeline/styles.py` holds the brief that Claude gets for each and the rules the code enforces.
+Every portfolio has its own US$100,000 notional, the same sizing, and its own record. None of them sees another's views.
+
+| Portfolio | Reviewed | Rules enforced by the code |
+|---|---|---|
+| Global Macro | every weekday | the original portfolio, stored in `days.json` |
+| Sentiment | every weekday | a view closes after 10 business days without fresh news, or 1.5 SD of its one-month return below its best point. Claude must cite a headline published since the last refresh to restart the 10 days, and cannot drop a view without one |
+| Long Horizon | once a week, after Friday's close | sizes are still updated every weekday |
+| Thematic | every weekday | at most 5 themes, each a basket of 3 to 5 instruments that is opened and closed as a whole. Baskets may hold a currency long, never short |
+| Contrarian | every weekday | Claude starts from the assets beyond 2 SD or with an RSI beyond 70 or 30, and is told to name a catalyst |
+| All Weather | rebalanced on the first weekday of a month | no AI. Long only, equal risk across the groups under `all_weather` in `config/ideas.json`, and across the instruments inside each group |
+
+To change how All Weather is built, edit its groups. One group for each instrument gives equal risk across all instruments. A change takes effect on the next
+day. The other styles store their files with their name in front, such as `sentiment-days.json`. The four newer AI styles send the same market data first, so that three of them read it from Claude's prompt cache.
+
+**The rest of this section** describes Global Macro and what all portfolios share. In a basket, the instruments get equal risk contributions, and the basket then counts as one view. The comparison starts on
+the first day all portfolios have results. "How alike they are" correlates today's weights over the past year of weekly returns.
 
 `pipeline/ideas.py` asks Claude once for every weekday. It first decides whether each open view still holds, then adds new ones if any
 are compelling. It reads the Markets, Insights and Econ figures, the briefings of the past month, the latest headlines, and

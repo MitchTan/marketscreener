@@ -3,7 +3,7 @@
 const HORIZONS = [["1d", "1D", "1 day"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"]];
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["markets", "insights", "ideas", "briefing", "econ", "news", "releases"];
-const WITH_CHIPS = ["markets", "insights", "news", "releases"];
+const WITH_CHIPS = ["markets", "insights", "ideas", "news", "releases"];
 const BIG_MOVE = 2; // standard deviations
 const INLINE_DAYS = 131; // weekdays in 6 months, for the small charts in the table
 const MEASURES = [["daily", "1-month correlation of daily moves", "1M daily"], ["weekly", "2-month correlation of weekly moves", "2M weekly"]];
@@ -17,7 +17,7 @@ const INSIGHT_RANGES = ["1Y", "3Y", "5Y", "10Y"];
 const WEEKLY = 5; // the small Insights charts hold one point for every 5 days
 const state = { view: "markets", range: "Full", insightRange: "3Y", group: "all", sort: null, descending: true, bigOnly: false,
   release: { side: "ahead", country: "all", topic: "all", keyOnly: true, all: false, range: "5Y" } };
-let screen, news, summary, releases, macro, ideas, bySymbol;
+let screen, news, summary, releases, macro, portfolios, ideas, bySymbol; // ideas is the portfolio on show
 
 /* Build an element. Text always goes in as text, never as HTML. */
 function el(tag, props = {}, ...children) {
@@ -636,6 +636,11 @@ function renderChips() {
     $("chips").replaceChildren(...INSIGHT_RANGES.map((id) => chip(id, state.insightRange === id, () => { state.insightRange = id; renderChips(); renderInsights(); })));
     return;
   }
+  if (state.view === "ideas") {
+    $("chips").setAttribute("aria-label", "Portfolio");
+    $("chips").replaceChildren(...[{ id: "compare", name: "Compare" }, ...(portfolios?.portfolios ?? [])].map(({ id, name }) => chip(name, picked.portfolio === id, () => openPortfolio(id))));
+    return;
+  }
   $("chips").setAttribute("aria-label", "Asset class");
   $("chips").replaceChildren(...[{ id: "all", short: "All" }, ...screen.groups].map((group) => chip(group.short, state.group === group.id,
     () => { state.group = group.id; renderChips(); renderMarkets(); renderNews(); scrollTo(0, 0); })));
@@ -763,7 +768,7 @@ function render(data) {
   summary = data.summary ?? null;
   releases = data.releases ?? null;
   macro = data.macro ?? null;
-  ideas = data.ideas ?? null;
+  portfolios = data.ideas?.portfolios ? data.ideas : null;
   bySymbol = Object.fromEntries(screen.groups.flatMap((group) => [...group.assets, ...(group.other?.assets ?? [])]).map((asset) => [asset.symbol, asset]));
   $("asof").textContent = `Close of ${day(screen.as_of, { weekday: "short" })}`;
   if (Date.now() - new Date(screen.as_of) > 5 * 864e5) {

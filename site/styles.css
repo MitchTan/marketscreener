@@ -287,3 +287,10 @@ i.hike { background: rgb(var(--hot)); }
 .chart .chosen-dot { fill: rgb(var(--far)); }
 .chart .faint-dot { fill: var(--muted); opacity: .45; }
 .assets { padding-top: 4px; }
+.compare tbody th button { padding-block: 8px; }
+.compare tbody th small { margin-top: 2px; white-space: normal; }
+#ideas .compare .c-views { width: 42px; }
+#ideas .compare .c-figure { width: 58px; }
+#ideas .alike .c-corr { width: 44px; }
+.alike tbody th { height: 40px; }
+.alike td.move { font-size: 13px; }
