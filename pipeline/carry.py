@@ -5,8 +5,9 @@ short fund is the reverse. A long currency earns that currency's rate and pays t
 fees and the spread over these rates are not included.
 
 Dividends come from Yahoo Finance's chart service, US rates from the New York Fed (SOFR), Singapore rates from SingStat
-(3-month compounded SORA, monthly) and the other policy rates from the Bank for International Settlements. If a
-source fails, the stored figures stay.
+(3-month compounded SORA, monthly) and the other policy rates from the Bank for International Settlements. config/carry.json holds
+dated rates for currencies without a source, and for the others until the source gives a later one. If a source
+fails, the stored figures stay.
 """
 import csv
 import io

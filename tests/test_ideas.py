@@ -446,3 +446,9 @@ def test_closed_views_are_listed_latest_first_and_stop_earning():
     calendar = weekdays(date(2026, 12, 21), date(2026, 12, 24))
     out = portfolio.performance(days, {"A": [100, 110, 200, 300], "B": [50, 50, 50, 55], "C": [10, 10, 10, 10]}, calendar)
     assert out["standalone"][1] == pytest.approx(0.1) and out["standalone"][2] == pytest.approx(0.1)  # the closing day still counts
+
+
+def test_a_feed_replaces_the_fixed_rate_once_it_has_a_later_one():
+    fixed = {"2026-12-17": 2.75}
+    assert carry.rate_on(fixed, "2026-12-29") == 2.75
+    assert carry.rate_on(fixed | {"2026-12-28": 3.0}, "2026-12-29") == 3.0

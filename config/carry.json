@@ -2,6 +2,22 @@
  "cash": "USD",
  "home": "SGD",
  "singstat": {"table": "M700071", "row": "Compounded Singapore Overnight Rate Average (SORA) - 3 Month"},
- "bis": {"EUR": "XM", "GBP": "GB", "CHF": "CH", "JPY": "JP", "CNY": "CN", "HKD": "HK", "KRW": "KR", "INR": "IN", "MYR": "MY", "THB": "TH", "IDR": "ID", "AUD": "AU", "NZD": "NZ", "CAD": "CA"},
- "fixed": {"TWD": {"rate": 2.125, "from": "2026-12-17", "source": "Central Bank of the Republic of China (Taiwan), discount rate. No free daily source, so update it here when it changes."}}
+ "bis": {"EUR": "XM", "GBP": "GB", "CHF": "CH", "JPY": "JP", "HKD": "HK", "KRW": "KR", "INR": "IN", "MYR": "MY", "THB": "TH", "IDR": "ID", "AUD": "AU", "NZD": "NZ", "CAD": "CA"},
+ "fixed": {
+  "TWD": {"rate": 2.125, "from": "2026-12-17", "source": "Central Bank of the Republic of China (Taiwan), discount rate. Not in the BIS data, so update it here when it changes."},
+  "CNY": {"rate": 1.25, "from": "2026-11-02", "source": "People's Bank of China, overnight reverse repo rate. BIS gives the loan prime rate, a lending rate, so update it here when it changes."},
+  "EUR": {"rate": 2.75, "from": "2026-12-17", "source": "ECB deposit rate"},
+  "GBP": {"rate": 4.0, "from": "2026-11-05", "source": "Bank Rate"},
+  "CHF": {"rate": 0.0, "from": "2026-12-14", "source": "SNB policy rate"},
+  "JPY": {"rate": 1.5, "from": "2026-12-18", "source": "Bank of Japan call rate"},
+  "HKD": {"rate": 4.5, "from": "2026-12-10", "source": "HKMA base rate"},
+  "KRW": {"rate": 3.25, "from": "2026-11-26", "source": "Bank of Korea base rate"},
+  "INR": {"rate": 6.0, "from": "2026-12-04", "source": "RBI repo rate"},
+  "MYR": {"rate": 2.75, "from": "2026-11-05", "source": "Bank Negara overnight policy rate"},
+  "THB": {"rate": 1.0, "from": "2026-12-23", "source": "Bank of Thailand policy rate"},
+  "IDR": {"rate": 6.25, "from": "2026-12-16", "source": "BI-Rate"},
+  "AUD": {"rate": 4.85, "from": "2026-12-08", "source": "RBA cash rate"},
+  "NZD": {"rate": 3.0, "from": "2026-12-09", "source": "RBNZ official cash rate"},
+  "CAD": {"rate": 2.75, "from": "2026-12-09", "source": "Bank of Canada policy rate"}
+ }
 }
