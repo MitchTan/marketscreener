@@ -2,7 +2,7 @@
 /* The AI portfolio tab: a comparison of the portfolios, then each one's views, their weights, and how both have done.
    Uses the helpers in app.js, which loads after this file. pipeline/ideas.py and pipeline/portfolio.py make the data. */
 
-const picked = { portfolio: "compare", asset: null, line: null };
+const picked = { portfolio: "macro", asset: null, line: null };
 const share = (value, digits = 1) => `${minus((value * 100).toFixed(digits))}%`;
 const signedShare = (value) => signed(value * 100, 1) + "%";
 const plainDollars = (value) => `$${Math.round(Math.abs(value)).toLocaleString("en-SG")}`;
@@ -81,7 +81,7 @@ function linesChart(title, dates, lines, chosenName, nameOf, format) {
     const i = Math.max(0, Math.min(dates.length - 1, Math.round(((at - 6) / (width - right - 12)) * (dates.length - 1))));
     for (const key of ["x1", "x2"]) cross.setAttribute(key, x(i));
     cross.setAttribute("visibility", "visible");
-    readout.textContent = `${nameOf(chosenName)}: ${format(values[i])} on ${day(dates[i], { year: "numeric" })}`;
+    readout.textContent = `${nameOf(chosenName)}: ${values[i] === null ? "not started" : format(values[i])} on ${day(dates[i], { year: "numeric" })}`;
   };
   node.addEventListener("pointerdown", track);
   node.addEventListener("pointermove", track);
@@ -117,12 +117,20 @@ function sizingTable() {
       el("td", { class: "move" }, share(view.erc_weight, view.erc_weight > 0.9995 ? 0 : 1)), el("td", { class: "move latest" }, plainDollars(view.weight * ideas.notional))))));
 }
 
+/* Every portfolio's profit in one chart, with the open one standing out. Each line starts at zero on its own first day. */
 function performancePart() {
-  const { dates, profit, parts, share: total } = ideas.performance;
-  if (dates.length < 2) {
+  const { dates: own, profit, parts, share: total } = ideas.performance;
+  const started = portfolios.portfolios.filter((item) => item.performance.dates.length), dates = [...new Set(started.flatMap((item) => item.performance.dates))].sort();
+  if (dates.length < 2 || !own.length) {
     return el("p", {}, "The first return comes from the day after the first weights are traded, so this chart starts once that day has closed.");
   }
-  return [bigChart(profit, dates, { name: "Portfolio profit", tone: "", format: dollars, zero: true, text: `Since ${day(dates[0], { year: "numeric" })}: ${dollars(profit.at(-1))}, or ${pct(total, 2)} of ${plainDollars(ideas.notional)}` }),
+  const lines = Object.fromEntries(started.map(({ id, performance }) => [id, dates.map((date) => performance.profit[performance.dates.indexOf(date)] ?? null)]));
+  const nameOf = (id) => started.find((item) => item.id === id).name;
+  return [el("p", {}, `Since ${day(own[0], { year: "numeric" })}: ${dollars(profit.at(-1))}, or ${pct(total, 2)} of ${plainDollars(ideas.notional)}.`),
+    linesChart("Profit of each portfolio", dates, lines, ideas.id, nameOf, dollars),
+    el("div", { class: "switch assets", id: "line-switch", role: "group", "aria-label": "Portfolio to show" }, started.map(({ id, name }) => el("button", {
+      "aria-pressed": String(id === ideas.id), onclick: () => openPortfolio(id, true) }, name))),
+    el("p", { class: "muted small", style: "margin-top:10px" }, "The grey lines are the other portfolios. Pick one to switch to it."),
     el("p", { class: "small" }, `Price moves ${dollars(parts.price)}, dividends ${dollars(parts.dividends)}, interest ${dollars(parts.interest)}.${ideas.missing_rates?.length ? ` Interest on ${ideas.missing_rates.join(", ")} is not counted yet because the source could not be read.` : ""}`)];
 }
 
@@ -143,11 +151,14 @@ async function download(name, button) {
   button.disabled = false;
 }
 
-function openPortfolio(id) {
+/* From the performance chart, the chart stays where it is on the screen while the page around it changes. */
+function openPortfolio(id, stay = false) {
+  const place = () => $("line-switch")?.getBoundingClientRect().top, before = place();
   picked.portfolio = id;
   renderIdeas();
   renderChips();
-  scrollTo(0, 0);
+  if (stay) scrollBy(0, place() - before);
+  else scrollTo(0, 0);
 }
 
 /* Correlations as a triangle. Columns carry the numbers of the rows to fit a phone. */
