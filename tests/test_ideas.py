@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipeline import carry, ideas, portfolio, styles
+from pipeline import archive, carry, common, ideas, portfolio, styles, vault
 from pipeline.common import ROOT, load_config, assets
 from pipeline.days import weekdays
 
@@ -103,7 +103,8 @@ def test_weights_wait_for_new_york_to_open_after_a_holiday():
 
 @pytest.mark.parametrize("now, day", [
     ("2026-12-29T02:00", "2026-12-29"), ("2026-12-28T22:30", "2026-12-29"), ("2026-12-25T23:00", "2026-12-28"),
-    ("2026-12-27T12:00", "2026-12-28"), ("2026-12-28T20:30", "2026-12-28"), ("2026-12-28T21:30", "2026-12-29")])
+    ("2026-12-27T12:00", "2026-12-28"), ("2026-12-28T19:59", "2026-12-28"), ("2026-12-28T20:00", "2026-12-29"), ("2026-07-08T18:59", "2026-07-08"),
+    ("2026-11-27T17:59", "2026-11-27"), ("2026-11-27T18:00", "2026-11-30"), ("2026-12-24T18:00", "2026-12-25"), ("2026-12-28T21:30", "2026-12-29")])
 def test_weights_are_for_the_next_close_still_ahead(now, day):
     assert ideas.trade_day(datetime.fromisoformat(now + "+00:00")).isoformat() == day
 
@@ -122,7 +123,7 @@ def test_a_day_is_reviewed_once_and_a_monday_twice():
 
 
 def answer(reviews=(), new=()):
-    base = {"reason": "why", "commentary": "long text", "wrong_if": "x", "conviction": 3, "source_ids": [0, 0, 9]}
+    base = {"reason": "why", "commentary": "long text", "wrong_if": "x", "conviction": 3, "expected_move": 2.04, "horizon_days": 900, "source_ids": [0, 0, 9]}
     return ideas.Recommendation.model_validate({"positioning": "text", "reviews": [base | {"change": "since", "challenge": "against", "holds": True} | r for r in reviews],
                                                 "new_ideas": [base | {"long": "", "short": ""} | n for n in new]})
 
@@ -217,7 +218,7 @@ def test_a_failed_call_keeps_the_views_and_updates_their_sizes(run):
 
 
 def style_answer(reviews=(), new=()):
-    base = {"reason": "why", "commentary": "long text", "signs": "sign", "wrong_if": "x", "conviction": 3, "source_ids": [0]}
+    base = {"reason": "why", "commentary": "long text", "signs": "sign", "wrong_if": "x", "conviction": 3, "expected_move": 2.04, "horizon_days": 900, "source_ids": [0]}
     return styles.StyleAnswer.model_validate({"positioning": "text", "reviews": [base | {"change": "since", "challenge": "", "holds": True, "fresh_news": False} | r for r in reviews],
                                               "new_ideas": [base | {"title": "", "long": [], "short": []} | n for n in new]})
 
@@ -468,3 +469,88 @@ def test_a_feed_replaces_the_fixed_rate_once_it_has_a_later_one():
     fixed = {"2026-12-17": 2.75}
     assert carry.rate_on(fixed, "2026-12-29") == 2.75
     assert carry.rate_on(fixed | {"2026-12-28": 3.0}, "2026-12-29") == 3.0
+
+
+def archived(run):
+    return [json.loads(path.read_text()) for path in sorted((run.folder / "data/archive").glob("*.json"))]
+
+
+def test_every_review_is_archived_with_what_claude_read(run):
+    pages, _, seen = run("2026-12-30", "2026-12-29", macro=answer(new=[{"long": "A"}, {"long": "ZZZ"}]), sentiment=style_answer(new=[{"long": ["B"]}]))
+    [saved] = archived(run)
+    macro, sentiment = saved["reviews"]["macro"], saved["reviews"]["sentiment"]
+    texts = lambda entry: [text.replace(archive.SHARED, saved["market_text"]) for text in entry["prompt"]]
+    prompts = dict(seen)
+    assert "THE DATA" in saved["market_text"] and "THE DATA" not in "".join(macro["prompt"] + sentiment["prompt"])
+    assert texts(macro) == [prompts["macro"]] and texts(sentiment) == [block["text"] for block in prompts["sentiment"]]
+    assert macro["instructions"] == ideas.SYSTEM and macro["model"] == "m" and macro["used"] and len(macro["answer"]["new_ideas"]) == 2
+    assert [(item["problem"], item["long"]) for item in macro["rejected"]] == [("unknown or unpriced asset", "ZZZ")]
+    assert "no answer" in saved["reviews"]["horizon"]["error"]
+    assert set(saved["records"]) == {"macro", "sentiment", "weather"} and saved["records"]["macro"]["views"][0]["expected_move"] == 2.0
+    assert len(saved["closes"]["values"]["A"]) == len(saved["closes"]["dates"]) == archive.DAYS
+    assert archive.Log(datetime(2026, 12, 30), "", "").write(run.folder / "none", {}, {}, []) is None
+
+
+def test_an_answer_that_comes_after_the_close_is_not_used(run, monkeypatch):
+    real = ideas.new_record
+
+    def late(style, *rest):
+        if style.id == "macro":
+            monkeypatch.setattr(ideas, "trade_day", lambda now: date(2026, 12, 30) if now == rest[2].now else date(2026, 12, 31))
+        else:
+            monkeypatch.setattr(ideas, "trade_day", lambda now: date(2026, 12, 30))
+        return real(style, *rest)
+
+    monkeypatch.setattr(ideas, "new_record", late)
+    pages, _, _ = run("2026-12-30", "2026-12-29", macro=answer(new=[{"long": "A"}]), sentiment=style_answer(new=[{"long": ["B"]}]))
+    assert set(pages) == {"sentiment", "weather"} and archived(run)[0]["reviews"]["macro"]["used"] is False
+
+
+def test_expectations_and_versions_are_in_the_views_table(run, monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", "abcdef1234567")
+    pages, _, _ = run("2026-12-30", "2026-12-29", macro=answer(new=[{"long": "A"}]))
+    rows = [line.split(",") for line in (run.folder / "p/views.csv").read_text().splitlines()]
+    row = dict(zip(rows[0], rows[1], strict=True))
+    assert (row["expected_move"], row["horizon_days"], row["by"], row["model"], row["code"]) == ("2.0", "261", "claude", "m", "abcdef1")
+    assert row["instructions"] == ideas.fingerprint(ideas.SYSTEM, "") and pages["macro"]["changes"] == []
+    monkeypatch.setattr(ideas, "SYSTEM", ideas.SYSTEM + " More.")
+    pages, _, seen = run("2026-12-31", "2026-12-30", macro=answer([{"idea": 1}]))
+    assert pages["macro"]["changes"] == [{"date": "2026-12-31", "what": ["instructions"]}] and "Expected at the last review: +2.0% over 261" in seen[0][1]
+
+
+def test_the_first_reviews_get_the_version_they_were_made_with():
+    records = [record("2026-12-29", view(1, "A"), model="m"), record("2026-12-30", view(1, "A"), model="m")]
+    ideas.fill_versions(STYLE["macro"], records)
+    assert [r["version"]["code"] for r in records] == ["e74501b", "01fe1a8"] and ideas.version_changes(records) == [{"date": "2026-12-30", "what": ["instructions"]}]
+
+
+def test_a_view_without_fresh_news_still_gets_its_first_expectation():
+    held = {"signs": "s", "refreshed": "2026-12-28", "refreshed_at": "2026-12-28T00:00:00+00:00"}
+    last = {"date": "2026-12-28", "views": [view(1, "A") | held, view(2, "B") | held | {"expected_move": 9.0, "horizon_days": 5}]}
+    views, _, _ = ideas.apply(style_answer([{"idea": 1}, {"idea": 2}]), last, [], WEEKLY, NAMES, 3, "2026-12-29", style=STYLE["sentiment"], now="x")
+    assert [(v["expected_move"], v["conviction"]) for v in views] == [(2.0, 4), (9.0, 4)]
+
+
+def test_an_asset_taken_off_the_list_keeps_its_past_profit(run, monkeypatch):
+    first = {"macro": answer(new=[{"long": "A"}, {"long": "D"}])}
+    run("2026-12-28", "2026-12-25", **first)
+    before = run("2026-12-30", "2026-12-29")[0]["macro"]["performance"]
+    config = {"calendar_symbol": "A", "groups": [{"id": "g", "name": "G", "short": "G", "note": "", "assets": [{"symbol": s, "name": s} for s in "ABC"]}]}
+    monkeypatch.setattr(ideas, "load_config", lambda: config)
+    page = run("2026-12-31", "2026-12-30")[0]["macro"]
+    assert page["performance"]["profit"][:len(before["profit"])] == before["profit"]
+    assert [v["long"] for v in page["views"]] == ["A"] and page["removed"][0]["change"] == ideas.NO_PRICES
+    monkeypatch.setattr(common, "HELD", run.folder / "p/assets.json")
+    assert set(common.held_series()) == {"A", "B", "C", "D"}
+
+
+def test_archive_files_are_encrypted_one_by_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(vault, "ROOT", tmp_path)
+    ideas.write_json(tmp_path / "data/archive/2026-12-31T000000Z.json", {"x": 1})
+    monkeypatch.setenv("PAGE_PASSPHRASE", "correct horse battery")
+    monkeypatch.setattr("sys.argv", ["vault", "archive", str(tmp_path / "out")])
+    vault.main()
+    [sealed] = (tmp_path / "out").iterdir()
+    assert sealed.name == "2026-12-31T000000Z.enc"
+    assert list(json.loads(vault.decrypt(sealed.read_bytes(), "correct horse battery"))) == ["data/archive/2026-12-31T000000Z.json"]
+    assert tmp_path / "data/archive/2026-12-31T000000Z.json" in vault.stored_files()

@@ -40,6 +40,7 @@ function openView(view) {
     paragraphs(view.commentary),
     view.signs && el("p", {}, el("strong", {}, `${ideas.signs_label}: `), view.signs),
     view.wrong_if && el("p", {}, el("strong", {}, "Wrong if: "), view.wrong_if),
+    view.expected_move != null && el("p", {}, el("strong", {}, "Expected: "), `${signed(view.expected_move, 1)}% over ${view.horizon_days} business day${view.horizon_days === 1 ? "" : "s"}, allowing for being wrong. This is the AI\u2019s own estimate at its latest review.`),
     !view.closed && ideas.hold_days && el("p", {}, el("strong", {}, "Closes: "), `in ${ideas.days_left[view.idea]} business days unless there is fresh news. The last was on ${day(view.refreshed)}.`),
     statsTable(["Position", "Ticker", view.closed ? "Last amount" : "Amount"], view.basket
       ? view.legs.map((leg) => [`${leg.weight > 0 ? "Long" : "Short"} ${assetName(leg.symbol)}`, leg.symbol, size(leg.weight)])
@@ -131,7 +132,8 @@ function performancePart() {
     el("div", { class: "switch assets", id: "line-switch", role: "group", "aria-label": "Portfolio to show" }, started.map(({ id, name }) => el("button", {
       "aria-pressed": String(id === ideas.id), onclick: () => openPortfolio(id, true) }, name))),
     el("p", { class: "muted small", style: "margin-top:10px" }, "The grey lines are the other portfolios. Pick one to switch to it."),
-    el("p", { class: "small" }, `Price moves ${dollars(parts.price)}, dividends ${dollars(parts.dividends)}, interest ${dollars(parts.interest)}.${ideas.missing_rates?.length ? ` Interest on ${ideas.missing_rates.join(", ")} is not counted yet because the source could not be read.` : ""}`)];
+    el("p", { class: "small" }, `Price moves ${dollars(parts.price)}, dividends ${dollars(parts.dividends)}, interest ${dollars(parts.interest)}.${ideas.missing_rates?.length ? ` Interest on ${ideas.missing_rates.join(", ")} is not counted yet because the source could not be read.` : ""}`),
+    ideas.changes.length > 0 && el("p", { class: "muted small" }, `Changes to how the AI works, after which results are less comparable: ${ideas.changes.map(({ date, what }) => `${day(date)} (${what.join(" and ")})`).join(", ")}.`)];
 }
 
 async function download(name, button) {

@@ -6,6 +6,7 @@ key derived by PBKDF2. site/app.js does the same decryption in the browser.
 
   python -m pipeline.vault open STORE   unpack the stored history, if there is one
   python -m pipeline.vault save STORE   pack the history
+  python -m pipeline.vault archive DIR  encrypt the new review files, one file for each, to add to the archive branch
   python -m pipeline.vault publish      write the encrypted files that the page loads
 """
 import functools
@@ -59,7 +60,8 @@ def open_store(blob: bytes, passphrase: str, old: str) -> bytes:
 
 def stored_files() -> list[Path]:
     return sorted([*(ROOT / "data/prices").glob("*.csv"), *(ROOT / "data/summaries").glob("*.json"), *(ROOT / "data").glob("history.json"), *(ROOT / "data").glob("early.json"), *(ROOT / "data").glob("releases.json"),
-                   *(ROOT / "data/volumes").glob("*.csv"), *(ROOT / "data").glob("macro.json"), *(ROOT / "data/portfolio").glob("*.*")])
+                   *(ROOT / "data/volumes").glob("*.csv"), *(ROOT / "data").glob("macro.json"), *(ROOT / "data/portfolio").glob("*.*"),
+                   *(ROOT / "data/archive").glob("*.json")])  # archive files wait here only if they could not be added to the archive branch
 
 
 def main() -> None:
@@ -78,6 +80,12 @@ def main() -> None:
             path.unlink()
         return
     store = Path(sys.argv[2])
+    if command == "archive":
+        for path in sorted((ROOT / "data/archive").glob("*.json")):
+            store.mkdir(parents=True, exist_ok=True)
+            # The same layout as the store, so that "open" unpacks either.
+            (store / f"{path.stem}.enc").write_bytes(encrypt(json.dumps({str(path.relative_to(ROOT)): path.read_text()}).encode(), passphrase))
+        return
     if command == "save":
         files = {str(path.relative_to(ROOT)): path.read_text() for path in stored_files()}
         news = SITE_DATA / "news.json"
