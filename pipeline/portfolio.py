@@ -12,7 +12,7 @@ import math
 import statistics
 from datetime import date
 
-from .days import us_open
+from .days import us_open, weekdays
 
 WEEK = 5  # weekdays
 YEAR = 261  # weekdays
@@ -122,9 +122,10 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
 
     income(asset, i) gives the dividends and net interest of a long position on day i. Trading costs are left out.
     ideas holds each view's profit since it opened, and drawdowns how far each is below its best point so far, in SDs
-    of its one-month return."""
+    of its one-month return. standalone is the return of holding each view on its own: the long leg's total return
+    less the short leg's, at equal size on the day it opened, whatever its weight."""
     trades = traded_on(records, calendar)
-    held, rows, ideas, drawdowns = None, [], {}, {}
+    held, rows, ideas, drawdowns, growth = None, [], {}, {}, {}
     totals, paths = {"price": 0.0, "dividends": 0.0, "interest": 0.0}, {}
 
     def earned(symbol: str, i: int) -> tuple[float, float, float]:
@@ -148,7 +149,11 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
             rows.append(row(day, {name: sum(weight * parts[symbol][k] for symbol, weight in held["weights"].items()) for k, name in enumerate(totals)}))
             for view in held["views"]:
                 idea = view["idea"]
-                gain = sum(view[f"{leg}_weight"] * sum(parts.get(view[leg]) or earned(view[leg], i)) for leg in ("long", "short") if view[leg])
+                made = {leg: sum(parts.get(view[leg]) or earned(view[leg], i)) for leg in ("long", "short") if view[leg]}
+                gain = sum(view[f"{leg}_weight"] * value for leg, value in made.items())
+                legs = growth.setdefault(idea, dict.fromkeys(made, 1.0))
+                for leg, value in made.items():
+                    legs[leg] *= 1 + value
                 ideas[idea] = ideas.get(idea, 0.0) + gain * held["notional"]
                 now, best = paths.get(idea, (0.0, 0.0))
                 now += gain / view["weight"]
@@ -157,4 +162,23 @@ def performance(records: list[dict], closes: dict[str, list[float | None]], cale
         elif day in trades:
             rows.append(row(day, dict.fromkeys(totals, 0.0)))
         held = trades.get(day, held)
-    return {"rows": rows, "ideas": ideas, "drawdowns": drawdowns, "totals": totals}
+    standalone = {idea: legs.get("long", 1.0) - legs.get("short", 1.0) for idea, legs in growth.items()}
+    return {"rows": rows, "ideas": ideas, "drawdowns": drawdowns, "totals": totals, "standalone": standalone}
+
+
+def track_record(views: list[dict], standalone: dict[int, float], weekly: dict[str, list[float]], end: date) -> dict[str, dict]:
+    """Days open, standalone return and Sharpe ratio of each view that has a return.
+
+    Days are the weekdays after the opening date. The Sharpe ratio is the return so far at a yearly rate, over the last year's volatility of the same
+    long less short position, measured like every other volatility here."""
+    out = {}
+    for view in views:
+        days = len(weekdays(date.fromisoformat(view["opened"]), end)) - 1
+        if view["idea"] not in standalone or days < 1:
+            continue
+        zeros = [0.0] * len(weekly[view["long"] or view["short"]])
+        long, short = (weekly[view[leg]] if view[leg] else zeros for leg in ("long", "short"))
+        made = standalone[view["idea"]]
+        vol = annual_vol([a - b for a, b in zip(long, short, strict=True)])
+        out[str(view["idea"])] = {"days": days, "return": round(made, 6), "sharpe": round(made * YEAR / days / vol, 2)}
+    return out

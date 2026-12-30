@@ -12,10 +12,15 @@ const paragraphs = (text) => text.split(/\n+/).filter(Boolean).map((part) => el(
 
 function viewRow(view) {
   const tag = ideas.alerts.includes(view.idea) ? "In drawdown" : { new: "New", changed: "Conviction changed" }[view.status];
+  const track = ideas.track[view.idea];
   return el("tr", { onclick: () => openView(view) },
     el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, `${view.idea}. ${view.name}`, tag && el("span", { class: "tag" }, tag), el("small", {}, view.reason))),
     el("td", { class: "move" }, [view.long, view.short].filter(Boolean).map((symbol) => el("div", { class: "ticker" }, symbol))),
-    el("td", { class: "move latest", "aria-label": `${view.conviction} out of 5` }, String(view.conviction)));
+    el("td", { class: "move latest", "aria-label": `${view.conviction} out of 5` }, String(view.conviction)),
+    el("td", { class: "move" }, day(view.opened)),
+    el("td", { class: "move" }, String(track?.days ?? 0)),
+    el("td", { class: "move latest" }, track ? `${signed(track.return * 100, 1)}%` : "\u2014"),
+    el("td", { class: "move" }, track ? signed(track.sharpe, 1) : "\u2014"));
 }
 function openView(view) {
   const result = ideas.results[view.idea], size = (weight) => dollars(weight * ideas.notional);
@@ -134,7 +139,9 @@ function renderIdeas() {
       weightsTable()) : "",
     block(el("h2", {}, "Views"),
       views.length ? [el("p", { class: "muted small" }, "Conviction runs from 1, the lowest, to 5. Tap a view for the full reasoning."),
-        el("table", { class: "screen views" }, headRow([["View"], ["Ticker", "c-ticker"], ["Conviction", "c-conviction"]]), el("tbody", {}, views.map(viewRow)))]
+        el("div", { class: "wide", tabindex: "0", role: "region", "aria-label": "Views table, scrolls sideways" }, el("table", { class: "screen views" },
+          headRow([["View"], ["Ticker", "c-ticker"], ["Conviction", "c-conviction"], ["Open since", "c-since"], ["Days", "c-days"], ["Return", "c-return"], ["Sharpe", "c-days"]]), el("tbody", {}, views.map(viewRow)))),
+        el("p", { class: "muted small", style: "margin-top:8px" }, "Days are weekdays since the view opened. Return is the view on its own, long less short at equal size, with dividends and interest but not its weight. Sharpe puts that return at a yearly rate and divides it by one-year volatility, so it swings widely in the first weeks.")]
         : el("p", {}, "No view is compelling enough today, so the portfolio is empty."),
       removed.length > 0 && [el("h3", {}, "Removed in this review"), removed.map((item) => el("p", { class: "gone" }, el("strong", {}, `${item.idea}. ${item.name}. `), item.change))]),
     block(el("h2", {}, "Performance"), performancePart(),
