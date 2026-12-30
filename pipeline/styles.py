@@ -62,6 +62,10 @@ long-short view. They cannot be changed later.
 - signs: one or two sentences. The brief says what belongs here.
 - wrong_if: one sentence on what would show that the view is wrong, something that can be observed.
 - conviction: 1 to 5, where 1 is lowest and 5 is highest. Keep 5 for rare cases with strong evidence from several sources.
+- expected_move: the return you expect from the view itself over the next horizon_days, in percent: the long side less the short side at equal size, or for a basket the return per dollar of its longs plus shorts, before any sizing. \
+Average over every way it could turn out, including being wrong, so it is well below what you would make if you are right. Positive means that the view makes money, also for a short. \
+Compare it with the volatility in the data, and be honest: these figures are recorded and checked against what happens.
+- horizon_days: the business days from today over which you expect that move, from 1 to 261. In reviews, give both figures afresh from today, not from the opening date.
 - source_ids: numbers of the headlines that support it.
 - fresh_news, in reviews only: see the brief. Use false if the brief does not mention it.
 - challenge, in reviews only: for a view marked DRAWDOWN ALERT, the strongest case against it in 2 or 3 sentences. Leave it empty for other views.
@@ -71,7 +75,7 @@ Rules:
 - Currency symbols are quoted against the Singapore dollar. A long EURSGD position gains when the euro rises against SGD. Never short a currency. Outside a basket, a currency view is \
 long one currency and nothing else.
 - For bond funds, a rise means yields fell. All funds are US-listed and priced in USD.
-- Take every number, event and date from the data given, never from memory. Say so if the evidence is thin or mixed.
+- Take every number, event and date from the data given, never from memory. Only expected_move and horizon_days are your own estimates. Say so if the evidence is thin or mixed.
 - The size of each view is calculated separately so that each one adds the same risk, and the portfolio is scaled to 10% volatility a year with at most 2x leverage. \
 Conviction does not change the size. Do not give weights.
 - Avoid pegged or nearly pegged currencies and very short bonds, because equal risk would make them huge positions.
@@ -151,6 +155,8 @@ class StyleReview(BaseModel):
     signs: str
     wrong_if: str
     conviction: Literal[1, 2, 3, 4, 5]
+    expected_move: float
+    horizon_days: int
     source_ids: list[int]
 
 
@@ -163,6 +169,8 @@ class StyleIdea(BaseModel):
     signs: str
     wrong_if: str
     conviction: Literal[1, 2, 3, 4, 5]
+    expected_move: float
+    horizon_days: int
     source_ids: list[int]
 
 

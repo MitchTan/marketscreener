@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["site/**", "pipeline/**", "config/**", "tests/**", "requirements*.txt", ".github/workflows/daily.yml"]
+    paths: ["site/**", "pipeline/**", "config/**", "tests/**", "requirements*.txt", "scripts/**", ".github/workflows/daily.yml"]
 
 permissions:
   contents: write
@@ -111,6 +111,11 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
+      - name: Add the reviews to the archive
+        # If this fails, the files are saved with the history and the next run tries again.
+        if: ${{ !cancelled() && steps.open.outcome == 'success' }}
+        continue-on-error: true
+        run: bash scripts/archive.sh
       - name: Save the history
         # Runs after a failure too, so prices already downloaded are kept.
         if: ${{ !cancelled() && steps.open.outcome == 'success' }}

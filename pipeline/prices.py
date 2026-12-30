@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .common import EARLY, HISTORY, USER_AGENT, load_config, price_file, read_json, series_symbols, write_json
+from .common import EARLY, HISTORY, USER_AGENT, held_series, load_config, price_file, read_json, series_symbols, write_json
 from .days import last_us_session
 from .volume import BACKFILL_DAYS, read_volumes, write_volumes
 
@@ -159,7 +159,7 @@ def update(client: Client, symbols: list[str], days: int = RECENT_DAYS) -> dict[
 
 
 def main() -> None:
-    wanted = series_symbols(load_config())
+    wanted = list(dict.fromkeys([*series_symbols(load_config()), *held_series()]))
     now = datetime.now(timezone.utc)
     target = last_complete_day(now)
     history = read_json(HISTORY, {})

@@ -7,8 +7,8 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 
 - **As-of date.** Every asset shows the same date: the last finished weekday, whichever markets were open. An
   asset that did not trade that day carries its last price, which is dated under its name. All ETFs are US-listed, those
-  for other countries included, so on a US holiday only FX has new prices. FX uses Twelve Data's daily close for the same date, whose
-  cut-off hour can differ from the New York close by a few hours.
+  for other countries included, so on a US holiday only FX has new prices. FX uses Twelve Data's daily close for the same date, which is read at 7am in Sydney:
+  3pm in New York in winter and 5pm in summer.
 - **1D, 1W, 1M.** Price changes over 1, 5 and 22 weekdays. Dividends are not included.
 - **SD.** The move divided by the standard deviation of all moves over the same horizon in the last two years. One-day
   moves leave out days when the asset did not trade. A weekly move is compared with weekly moves. Every move is green or red unless it
@@ -48,6 +48,7 @@ A GitHub Actions job refreshes it once a day and publishes it with GitHub Pages.
 | Econ | `python -m pipeline.macro` | `data/macro.json`, `site/data/macro.json` and one history file per line |
 | Briefing | `python -m pipeline.summary` | `data/summaries/<date>.json` and `site/data/summary.json` |
 | AI Portfolio | `python -m pipeline.ideas` | `data/portfolio/days.json` and one like it for each other style, three CSV files for each, and `site/data/ideas.json` |
+| Archive | `bash scripts/archive.sh` | the `archive` branch: what each review read and answered, encrypted |
 | Lock | `python -m pipeline.vault` | encrypted copies of the history and the page data |
 
 Prices come from Twelve Data, whose free plan is for personal use only. Local indices and futures come from Yahoo Finance's
@@ -81,6 +82,21 @@ PAGE_PASSPHRASE='your passphrase' python -m pipeline.vault open store.enc
 
 The files appear in `data/prices`, which git ignores. Keep it that way, because the prices are licensed for personal use.
 
+## Using the archive
+
+`data/portfolio` is enough for returns and portfolio construction. The `archive` branch is for questions about the AI itself. Every run that reviews
+or sizes a portfolio adds one encrypted file, and files there are never replaced. Each holds the full text and instructions Claude got, the
+headlines, its full answer, new ideas the rules turned down and why, the last 10 closes as they were known, and the records as they were stored, so a day in
+`data/portfolio` can be rebuilt from it. To read a file:
+
+```
+git fetch origin archive && git show FETCH_HEAD:2026/2026-12-30T223000Z.enc > day.enc
+PAGE_PASSPHRASE='the passphrase of that day' python -m pipeline.vault open day.enc
+```
+
+It appears in `data/archive`. `{market_text}` in a prompt stands for the text under `market_text`. The files keep the passphrase they were made with, so **note the old one when you
+change it**. `before-the-archive` holds three copies of the whole history from the first two days. Unpacking one replaces your local `data`, so do it in a separate folder.
+
 ## The briefing
 
 Claude writes one briefing for each weekday, from the day's moves, headlines for each asset, the release calendar and the
@@ -95,7 +111,8 @@ briefing is stored in `data/summaries` and written only once, so more runs do no
 2. Change `PAGE_PASSPHRASE` to the new one, at least 12 characters.
 3. In **Actions > Daily update**, choose **Run workflow**. It opens the history with the old passphrase and locks
    everything with the new one. Nothing is downloaded again.
-4. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
+4. Keep a note of the old passphrase, which the archive files made so far still need.
+5. Delete the `PAGE_PASSPHRASE_OLD` secret, then enter the new passphrase on each device.
 
 ## Econs tab and futures positioning
 
@@ -152,6 +169,8 @@ their sizes change.
   each asset across views, are capped at 2x the notional. When the cap applies, expected volatility is below 10%. Conviction does not change them. An asset in several views gets the sum of its weights.
 - **Timing.** Weights dated D use the close before D and are traded at the close of D, so their first return is that of the next day.
   When New York is closed on D, they wait for the next open day.
+  Weights for D must be written before 3pm in New York, or 1pm before some holidays, and an answer that arrives later is not used. Funds close at 4pm, but the daily currency
+  prices are read at 7am in Sydney, which is 3pm in New York in winter and 5pm in summer.
 - **Performance** is each day's weights times that day's price returns on the same notional, added up and not compounded, plus dividends and interest. FX returns are against SGD
   and fund returns are in USD.
 - **Dividends and interest** are explained in `pipeline/carry.py`. Long funds pay the US overnight rate and short funds earn it. A long currency earns
@@ -164,12 +183,17 @@ their sizes change.
 - **Turnover** is two-way and leaves out building the portfolio on the first day. Portfolio turnover is buys plus sells over the notional, measured from positions that
   have moved with prices since the last trade. It is split into trades from views opened or closed and trades from resizing. Idea turnover ignores size: views opened plus views closed,
   over the average number held. A theme is one view. `performance.csv` has the figures for each day, and its first row does include building the portfolio.
+- **Expected move and horizon.** At each review Claude states the return it expects from a view, in percent on the same basis as Return, and over how many business days, allowing
+  for being wrong. They are its own estimates. They do not change the size, and are there to test and to weigh against trading costs later.
+- **Versions.** Each record names the model, the code and a short code for the instructions that made it. The page lists the days when either changed, because the results before and after
+  come from what is in effect a different manager.
+- **Assets taken off the list** keep their prices up to date if a portfolio ever held them, so past results stay. Open views on them close.
 - **Drawdowns.** When a view is 2 SD of its one-month return below its best point, Claude must argue against it before it may
   keep it, and its conviction cannot rise.
 
 Every day is stored as it was published, from the first run on. There is no backfill. `data/portfolio` in the unpacked store, and the buttons at the
-bottom of the tab, give three tables: `views.csv` (one row per view and day, with `long_asset`, `short_asset`, conviction, volatilities, ratio and
-weights), `weights.csv` (one row per asset and day) and `performance.csv`.
+bottom of the tab, give three tables: `views.csv` (one row per view and day, with `long_asset`, `short_asset`, conviction, volatilities, ratio,
+weights, expected move, horizon, time, model and version), `weights.csv` (one row per asset and day) and `performance.csv`.
 
 ## Economic releases
 

@@ -9,6 +9,7 @@ PRICES = ROOT / "data" / "prices"
 HISTORY = ROOT / "data" / "history.json"
 EARLY = ROOT / "data" / "early.json"
 RELEASES = ROOT / "data" / "releases.json"
+HELD = ROOT / "data" / "portfolio" / "assets.json"  # {symbol: its entry in assets.json}, for every asset a portfolio has held
 SUMMARIES = ROOT / "data" / "summaries"
 SITE_DATA = ROOT / "site" / "data"
 SITE_HISTORY = SITE_DATA / "history"
@@ -38,6 +39,11 @@ def series_symbols(config: dict) -> list[str]:
     wanted += [leg["symbol"] for _, asset in assets(config) for leg in legs(asset)]
     wanted += [symbol for pair in config.get("correlation_pairs", []) for symbol in pair["symbols"]]
     return list(dict.fromkeys(wanted))
+
+
+def held_series() -> list[str]:
+    """The price series behind every asset a portfolio has ever held, so that its record survives a change of config/assets.json."""
+    return list(dict.fromkeys(leg["symbol"] for asset in read_json(HELD, {}).values() for leg in legs(asset)))
 
 
 def price_file(symbol: str) -> Path:

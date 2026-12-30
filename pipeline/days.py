@@ -34,6 +34,14 @@ def us_open(day: date) -> bool:
     return day.weekday() < 5 and day not in us_holidays(day.year)
 
 
+def decide_by(day: date) -> int:
+    """The New York hour before which weights for this day's close must be written. The currency closes used here are read at 7am in
+    Sydney, which is 3pm in New York in winter and later in summer. Funds close at 4pm, or at 1pm before some holidays."""
+    thanksgiving = date(day.year, 11, 1) + timedelta(days=(3 - date(day.year, 11, 1).weekday()) % 7 + 21)
+    early = us_open(day) and (day == thanksgiving + timedelta(days=1) or (day.month, day.day) in ((7, 3), (12, 24)))
+    return 13 if early else 15
+
+
 def last_us_session(day: date) -> date:
     while not us_open(day):
         day -= timedelta(days=1)
