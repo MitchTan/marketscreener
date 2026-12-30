@@ -191,7 +191,10 @@ their sizes change.
 - **Drawdowns.** When a view is 2 SD of its one-month return below its best point, Claude must argue against it before it may
   keep it, and its conviction cannot rise.
 
-Every day is stored as it was published, from the first run on. There is no backfill. `data/portfolio` in the unpacked store, and the buttons at the
+**Start date.** `start` in `config/ideas.json` is when the current record of all portfolios began. A new date there starts every portfolio again with no views at the next run. The old
+records stay in `data/portfolio` with `before-` and that date in front of their names.
+
+Every day is stored as it was published, from the start date on. There is no backfill. `data/portfolio` in the unpacked store, and the buttons at the
 bottom of the tab, give three tables: `views.csv` (one row per view and day, with `long_asset`, `short_asset`, conviction, volatilities, ratio,
 weights, expected move, horizon, time, model and version), `weights.csv` (one row per asset and day) and `performance.csv`.
 
