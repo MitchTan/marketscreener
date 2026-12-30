@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipeline import carry, ideas, portfolio
+from pipeline import carry, ideas, portfolio, styles
 from pipeline.common import ROOT, load_config, assets
 from pipeline.days import weekdays
 
@@ -166,29 +166,181 @@ def test_briefing_text_is_read_whatever_its_sections_are_called(tmp_path):
     assert "Story" in text and "2026-12-24: Older. Then." in text and "Same one." not in text and "no" not in text.split()
 
 
-def test_a_failed_call_keeps_the_views_and_updates_their_sizes(tmp_path, monkeypatch):
+SETTINGS = {"notional": 100_000, "target_vol": 0.1, "max_leverage": 2, "correlation_shrink": 0.25, "drawdown_sd": 2,
+            "all_weather": [{"name": "One", "why": "w", "assets": ["A", "B"]}, {"name": "Two", "why": "w", "assets": ["C", "GONE"]}]}
+STYLE = {style.id: style for style in styles.STYLES}
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    """Runs the step on a given day. answers holds what Claude returns for each style, and an absent style fails."""
     config = {"calendar_symbol": "A", "groups": [{"id": "g", "name": "G", "short": "G", "note": "", "assets": [{"symbol": s, "name": s} for s in "ABCD"]}]}
-    for name, value in {"SITE_DATA": tmp_path, "SITE_HISTORY": tmp_path / "h", "FOLDER": tmp_path / "p", "STORE": tmp_path / "p/days.json", "SUMMARIES": tmp_path / "s",
-                        "load_config": lambda: config, "carry": Carry, "read_series": lambda s: dict(zip(CALENDAR, CLOSES[s])), "theme_headlines": lambda now: []}.items():
+    for name, value in {"SITE_DATA": tmp_path, "SITE_HISTORY": tmp_path / "h", "FOLDER": tmp_path / "p", "SUMMARIES": tmp_path / "s", "ROOT": tmp_path,
+                        "load_config": lambda: config, "carry": Carry, "read_series": lambda s: dict(zip(CALENDAR, CLOSES[s])), "theme_headlines": lambda now: [],
+                        "market_context": lambda *a: "THE DATA", "pattern_lines": lambda *a: []}.items():
         monkeypatch.setattr(ideas, name, value)
-    now = datetime.now(timezone.utc)
-    ideas.write_json(tmp_path / "screener.json", {"as_of": "2026-12-31", "groups": [{"id": "g", "name": "G", "note": "", "assets": []}]})
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(ideas, "trade_day", lambda now: date(2027, 1, 1))
-    ideas.main()
-    assert not (tmp_path / "ideas.json").exists()
-    ideas.write_json(tmp_path / "p/days.json", {"next_id": 3, "days": [record("2026-12-30", view(1, "A", "B"), view(2, "C"))]})
-    ideas.main()
-    page = json.loads((tmp_path / "ideas.json").read_text())
-    assert page["by"] == "carried" and page["date"] == "2027-01-01" and len(page["views"]) == 2 and len(page["timeline"]["dates"]) == 2
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    monkeypatch.setattr(ideas, "market_context", lambda *a: "")
-    monkeypatch.setattr(ideas, "pattern_lines", lambda *a: [])
+    ideas.write_json(tmp_path / "config/ideas.json", SETTINGS)
     seen = []
-    monkeypatch.setattr(ideas, "ask_claude", lambda prompt: seen.append(prompt) or (answer([{"idea": 1}, {"idea": 2, "holds": False}], [{"long": "D"}]), "m"))
-    ideas.main()  # the retry replaces the carried day
-    page = json.loads((tmp_path / "ideas.json").read_text())
-    assert "Idea 1: view 1" in seen[0] and page["by"] == "claude" and [v["idea"] for v in page["views"]] == [1, 3] and len(page["timeline"]["dates"]) == 2
+
+    def go(day, as_of, **answers):
+        def ask(prompt, system="", schema=None):
+            text = prompt if isinstance(prompt, str) else "\n".join(block["text"] for block in prompt)
+            style = next((s.id for s in styles.STYLES if s.brief and s.brief in text), "macro")
+            seen.append((style, prompt))
+            if style not in answers:
+                raise RuntimeError("no answer")
+            return answers[style], "m"
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+        monkeypatch.setattr(ideas, "ask_claude", ask)
+        monkeypatch.setattr(ideas, "trade_day", lambda now: date.fromisoformat(day))
+        ideas.write_json(tmp_path / "screener.json", {"as_of": as_of, "groups": [{"id": "g", "name": "G", "note": "", "assets": []}]})
+        seen.clear()
+        ideas.main()
+        page = json.loads((tmp_path / "ideas.json").read_text())
+        return {p["id"]: p for p in page["portfolios"]}, page["comparison"], list(seen)
+
+    go.folder = tmp_path
+    return go
+
+
+def test_a_failed_call_keeps_the_views_and_updates_their_sizes(run):
+    pages, _, _ = run("2026-12-30", "2026-12-29")
+    assert list(pages) == ["weather"]  # the only one that needs no answer
+    ideas.write_json(run.folder / "p/days.json", {"next_id": 3, "days": [record("2026-12-30", view(1, "A", "B"), view(2, "C"))]})
+    page = run("2027-01-01", "2026-12-31")[0]["macro"]
+    assert page["by"] == "carried" and page["date"] == "2027-01-01" and len(page["views"]) == 2 and len(page["timeline"]["dates"]) == 2
+    pages, _, seen = run("2027-01-01", "2026-12-31", macro=answer([{"idea": 1}, {"idea": 2, "holds": False}], [{"long": "D"}]))  # the retry replaces the carried day
+    page = pages["macro"]
+    assert seen[0][0] == "macro" and "Idea 1: view 1" in seen[0][1] and page["by"] == "claude"
+    assert [v["idea"] for v in page["views"]] == [1, 3] and len(page["timeline"]["dates"]) == 2
+
+
+def style_answer(reviews=(), new=()):
+    base = {"reason": "why", "commentary": "long text", "signs": "sign", "wrong_if": "x", "conviction": 3, "source_ids": [0]}
+    return styles.StyleAnswer.model_validate({"positioning": "text", "reviews": [base | {"change": "since", "challenge": "", "holds": True, "fresh_news": False} | r for r in reviews],
+                                              "new_ideas": [base | {"title": "", "long": [], "short": []} | n for n in new]})
+
+
+def test_every_style_keeps_its_own_record_and_schedule(run):
+    first = {"macro": answer(new=[{"long": "A"}]), "sentiment": style_answer(new=[{"long": ["B"]}]), "horizon": style_answer(new=[{"long": ["C"], "short": ["D"]}]),
+             "thematic": style_answer(new=[{"title": "Big theme", "long": ["A", "B"], "short": ["C"]}]), "contrarian": style_answer()}
+    pages, compared, seen = run("2026-12-30", "2026-12-29", **first)
+    assert list(pages) == [style.id for style in styles.STYLES] and [who for who, _ in seen] == ["macro", "sentiment", "horizon", "thematic", "contrarian"]
+    shared = {prompt[0]["text"] for who, prompt in seen if who != "macro"}
+    assert len(shared) == 1 and all(prompt[0]["cache_control"] and "view" not in prompt[0]["text"] for who, prompt in seen if who != "macro")
+    assert pages["thematic"]["views"][0]["name"] == "Big theme" and pages["contrarian"]["views"] == [] and pages["sentiment"]["days_left"] == {"1": 10}
+    pages, compared, seen = run("2026-12-31", "2026-12-30", **first)
+    assert "horizon" not in [who for who, _ in seen] and pages["horizon"]["by"] == "held" and pages["horizon"]["reviewed"] == "2026-12-30"
+    assert compared["today"]["macro"]["macro"] == 1 and compared["today"]["macro"]["contrarian"] is None
+    assert compared["realised"] is None and compared["stats"]["macro"]["sharpe"] is None
+    assert sorted(p.name for p in (run.folder / "p").glob("*days.json")) == ["contrarian-days.json", "days.json", "horizon-days.json", "sentiment-days.json", "thematic-days.json", "weather-days.json"]
+
+
+def test_one_failing_style_does_not_stop_the_others(run, monkeypatch):
+    real = ideas.new_record
+    monkeypatch.setattr(ideas, "new_record", lambda style, *a: 1 / 0 if style.id == "sentiment" else real(style, *a))
+    with pytest.raises(SystemExit, match="Sentiment"):
+        run("2026-12-30", "2026-12-29", macro=answer(new=[{"long": "A"}]))
+    assert [p["id"] for p in json.loads((run.folder / "ideas.json").read_text())["portfolios"]] == ["macro", "weather"]
+
+
+def test_the_long_horizon_review_is_weekly_and_retried(monkeypatch):
+    now = datetime(2026, 12, 29, 4, tzinfo=timezone.utc)
+    done = lambda day, by, data: {"date": day, "by": by, "data_date": data, "views": [], "generated_at": f"{day}T00:00:00+00:00"}
+
+    def step(records, day, as_of):
+        monkeypatch.setattr(ideas, "trade_day", lambda _: date.fromisoformat(day))
+        return ideas.next_step(STYLE["horizon"], records, as_of, now)
+
+    wednesday = [done("2026-12-30", "claude", "2026-12-29")]
+    assert step([], "2026-12-30", "2026-12-29") == "review"
+    assert step(wednesday, "2026-12-30", "2026-12-29") is None
+    assert step(wednesday, "2026-12-31", "2026-12-29") is None  # the new close is not in yet
+    assert step(wednesday, "2026-12-31", "2026-12-30") == "hold"
+    assert step(wednesday, "2027-01-04", "2027-01-01") == "review"  # Saturday morning in Singapore, for Monday
+    failed = wednesday + [done("2027-01-04", "carried", "2027-01-01")]
+    assert step(failed, "2027-01-04", "2027-01-01") == "review" and step(failed, "2027-01-05", "2027-01-04") == "review"
+
+
+def test_sentiment_views_need_fresh_news_and_stop_at_a_loss():
+    style, held = STYLE["sentiment"], {"signs": "s", "refreshed": "2026-12-15", "refreshed_at": "2026-12-15T00:00:00+00:00"}
+    last = {"date": "2026-12-28", "removed": [], "views": [view(i, symbol) | held for i, symbol in enumerate("ABCD", 1)]}
+    headlines = [{"title": t, "link": "https://x", "source": "S", "time": f"2026-12-{d}T00:00:00+00:00"} for t, d in (("old", 14), ("new", 28))]
+    reviews = [{"idea": 1, "fresh_news": True, "source_ids": [1]}, {"idea": 2, "fresh_news": True, "source_ids": [0]}, {"idea": 3, "fresh_news": True, "source_ids": [1], "holds": False},
+               {"idea": 4, "holds": False}]
+    run_on = lambda day: ideas.apply(style_answer(reviews), last, headlines, WEEKLY, NAMES, 5, day, style=style, now=f"{day}T01:00:00+00:00")
+    views, removed, _ = run_on("2026-12-28")  # nine business days in
+    assert [(v["idea"], v["refreshed"]) for v in views] == [(1, "2026-12-28"), (2, "2026-12-15"), (4, "2026-12-15")]  # 4 cannot be dropped without news
+    assert views[1]["conviction"] == 4 and [item["idea"] for item in removed] == [3]
+    views, removed, _ = run_on("2026-12-29")  # the tenth
+    assert [v["idea"] for v in views] == [1] and {item["idea"]: item["change"] for item in removed}[2] == "Closed by rule: 10 business days without fresh news."
+    rest, out = ideas.stopped(last, {"drawdowns": {1: 1.6, 2: 1.4}}, style)
+    assert [v["idea"] for v in rest["views"]] == [2, 3, 4] and out[0]["stopped"] == ["A"] and "1.6 SD" in out[0]["change"]
+    views, _, _ = ideas.apply(style_answer(new=[{"long": ["A"]}, {"short": ["B"]}]), None, [], WEEKLY, NAMES, 5, "2026-12-28", style=style, now="x", blocked=[{"A"}])
+    assert [v["short"] for v in views] == ["B"]
+    assert ideas.stopped(last, {"drawdowns": {1: 9}}, STYLE["horizon"]) == (last, [])
+
+
+def test_baskets_need_three_to_five_assets_and_never_short_a_currency():
+    weekly, names = WEEKLY | {"YSGD": WEEKLY["A"]}, NAMES | {"YSGD": "Y"}
+    make = lambda *new, **kw: ideas.apply(style_answer(new=[{"title": "T"} | n for n in new]), None, [], weekly, names, 1, "2026-12-29", style=STYLE["thematic"])[0]
+    good = {"long": ["A", "YSGD"], "short": ["C"]}
+    assert [v["basket"] for v in make(good, good)] == [{"A": 1, "YSGD": 1, "C": -1}]
+    bad = [{"long": ["A", "B"]}, {"long": ["A", "B"], "short": ["YSGD"]}, {"long": ["A", "B"], "short": ["A"]}, {"long": ["A", "B", "XSGD"]}, {"long": ["A", "B", "ZZZ"]}, good | {"title": ""}]
+    assert make(*bad) == []
+    single = ideas.apply(style_answer(new=[{"long": ["A", "B"]}, {"long": ["A"], "short": ["B"]}]), None, [], weekly, names, 1, "2026-12-29", style=STYLE["contrarian"])[0]
+    assert [(v["long"], v["short"], v["signs"]) for v in single] == [("A", "B", "sign")]
+
+
+def test_a_basket_counts_as_one_view_with_equal_risk_inside():
+    views = [view(1, basket={"A": 1, "B": 1, "C": -1}), view(2, "D")]
+    out = portfolio.size(views, WEEKLY, 0.1, 100_000, 99)
+    assert [v["risk"] for v in views] == pytest.approx([0.5, 0.5], abs=1e-3)
+    held = portfolio.positions(views[0])
+    assert held["C"] < 0 < held["A"] and sum(map(abs, held.values())) == pytest.approx(views[0]["weight"], abs=1e-5)
+    returns = [sum(w * WEEKLY[s][i] for s, w in held.items()) for i in range(len(WEEKLY["A"]))]
+    parts = [statistics.covariance([held[s] * r for r in WEEKLY[s]], returns) for s in held]
+    assert parts == pytest.approx([sum(parts) / 3] * 3, rel=1e-3)
+    results = portfolio.performance([record("2026-12-29", *views)], CLOSES, CALENDAR)
+    grown = {s: CLOSES[s][-1] / CLOSES[s][CALENDAR.index(date(2026, 12, 29))] - 1 for s in "ABC"}
+    first = record("2026-12-29", *views)["views"][0]
+    assert results["standalone"][1] == pytest.approx(sum(u * grown[s] for s, u in portfolio.units(first).items()))
+    assert results["ideas"][1] + results["ideas"][2] == pytest.approx(results["rows"][-1]["total_profit"], abs=0.5)
+    assert "1" in portfolio.track_record(views, results["standalone"], CLOSES, CALENDAR) or views[0]["opened"] > "2026-12-31"
+    rows = [line.split(",") for line in ideas.tables([record("2026-12-29", *views)], results)["views"].splitlines()]
+    assert [row[4:6] for row in rows[1:]] == [["A", ""], ["B", ""], ["", "C"], ["D", ""]]
+
+
+def test_all_weather_rebalances_monthly_and_when_its_groups_change(run):
+    weights = lambda pages: pages["weather"]["weights"]
+    first = run("2026-12-30", "2026-12-29")[0]
+    assert [v["name"] for v in first["weather"]["views"]] == ["One", "Two"] and all(w > 0 for w in weights(first).values()) and "GONE" not in weights(first)
+    second = run("2026-12-31", "2026-12-30")[0]
+    assert weights(second) == weights(first) and second["weather"]["reviewed"] == "2026-12-30" and second["weather"]["date"] == "2026-12-31"
+    third = run("2027-01-01", "2026-12-31")[0]
+    assert weights(third) != weights(first) and third["weather"]["reviewed"] == "2027-01-01" and third["weather"]["views"][0]["opened"] == "2026-12-30"
+    last = {"date": "2026-12-30", "views": first["weather"]["views"]}
+    assert not styles.rebalance_due(last, "2026-12-31", SETTINGS["all_weather"], WEEKLY)
+    assert styles.rebalance_due(last, "2026-12-31", [{"name": s, "why": "", "assets": [s]} for s in "ABC"], WEEKLY)
+
+
+def test_portfolios_are_compared_from_the_day_all_have_started():
+    rows = lambda *returns, start=0: [{"date": day.isoformat(), "return": r} for day, r in zip(CALENDAR[start:], returns)]
+    out = portfolio.compare({"x": {"rows": rows(0, .5, .02, -.03, .01), "weights": {"A": 1.0}}, "y": {"rows": rows(0, .01, .01, -.01, start=1), "weights": {"A": -2.0}},
+                             "z": {"rows": [], "weights": {}}}, WEEKLY)
+    assert out["days"] == 3 and out["stats"]["x"]["return"] == pytest.approx(0) and out["stats"]["x"]["drawdown"] == pytest.approx(.03)
+    assert out["today"]["x"]["y"] == -1 and out["today"]["x"]["z"] is None and "z" not in out["stats"]
+    long = [.01, -.02, .015, .005] * 6
+    out = portfolio.compare({"x": {"rows": rows(0, *long), "weights": {}}, "y": {"rows": rows(0, *(-v for v in long)), "weights": {}}}, WEEKLY)
+    assert out["realised"]["x"]["y"] == -1 and out["stats"]["x"]["sharpe"] == pytest.approx(statistics.mean(long) / statistics.stdev(long) * math.sqrt(261), abs=0.01)
+
+
+def test_the_benchmark_uses_known_funds_and_every_brief_reaches_claude():
+    known = {asset["symbol"] for _, asset in assets(load_config())}
+    groups = json.loads((ROOT / "config/ideas.json").read_text())["all_weather"]
+    assert len(groups) == 4 and all(set(group["assets"]) <= known for group in groups)
+    assert len({style.id for style in styles.STYLES}) == 6 and all(style.brief and style.signs for style in styles.STYLES[1:-1])
 
 
 def test_themes_are_configured():

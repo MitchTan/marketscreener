@@ -1,8 +1,8 @@
 "use strict";
-/* The AI portfolio tab: the views, their weights, and how both have done. Uses the helpers in app.js,
-   which loads after this file. pipeline/ideas.py and pipeline/portfolio.py make the data. */
+/* The AI portfolio tab: a comparison of the portfolios, then each one's views, their weights, and how both have done.
+   Uses the helpers in app.js, which loads after this file. pipeline/ideas.py and pipeline/portfolio.py make the data. */
 
-const picked = { asset: null };
+const picked = { portfolio: "compare", asset: null, line: null };
 const share = (value, digits = 1) => `${minus((value * 100).toFixed(digits))}%`;
 const signedShare = (value) => signed(value * 100, 1) + "%";
 const plainDollars = (value) => `$${Math.round(Math.abs(value)).toLocaleString("en-SG")}`;
@@ -15,60 +15,64 @@ function viewRow(view) {
   const track = ideas.track[view.idea];
   return el("tr", { onclick: () => openView(view) },
     el("th", { scope: "row" }, el("button", { "aria-haspopup": "dialog" }, `${view.idea}. ${view.name}`, tag && el("span", { class: "tag" }, tag), el("small", {}, view.reason))),
-    el("td", { class: "move" }, [view.long, view.short].filter(Boolean).map((symbol) => el("div", { class: "ticker" }, symbol))),
-    el("td", { class: "move latest", "aria-label": `${view.conviction} out of 5` }, String(view.conviction)),
+    el("td", { class: "move" }, view.basket ? `${view.legs.length} asset${view.legs.length === 1 ? "" : "s"}` : [view.long, view.short].filter(Boolean).map((symbol) => el("div", { class: "ticker" }, symbol))),
+    view.conviction && el("td", { class: "move latest", "aria-label": `${view.conviction} out of 5` }, String(view.conviction)),
     el("td", { class: "move" }, day(view.opened)),
     view.closed && el("td", { class: "move" }, day(view.closed)),
     el("td", { class: "move" }, String(track?.days ?? 0)),
+    !view.closed && ideas.hold_days && el("td", { class: "move" }, String(ideas.days_left[view.idea])),
     el("td", { class: "move latest" }, track ? `${signed(track.return * 100, 1)}%` : "\u2014"),
     el("td", { class: "move" }, track ? signed(track.sharpe, 1) : "\u2014"));
 }
 /* The open views, or the closed ones with their closing date. */
 function viewsTable(views, closed = false) {
-  const heads = [["View"], ["Ticker", "c-ticker"], ["Conviction", "c-conviction"], ["Open since", "c-since"], closed && ["Closed", "c-closed"], ["Days", "c-days"], ["Return", "c-return"], ["Sharpe", "c-days"]];
+  const heads = [[ideas.id === "thematic" ? "Theme" : ideas.review === "monthly" ? "Group" : "View"], [views[0].basket ? "Holds" : "Ticker", "c-ticker"], ideas.review !== "monthly" && ["Conviction", "c-conviction"], ["Open since", "c-since"],
+    closed && ["Closed", "c-closed"], ["Days", "c-days"], !closed && ideas.hold_days && ["Days left", "c-days"], ["Return", "c-return"], ["Sharpe", "c-days"]];
   return el("div", { class: "wide", tabindex: "0", role: "region", "aria-label": `${closed ? "Historical views" : "Views"} table, scrolls sideways` },
     el("table", { class: `screen views${closed ? " closed" : ""}` }, headRow(heads.filter(Boolean)), el("tbody", {}, views.map(viewRow))));
 }
 function openView(view) {
   const result = view.closed ? view.result : ideas.results[view.idea], size = (weight) => dollars(weight * ideas.notional);
-  openChartSheet(`${view.idea}. ${view.name}`, `Opened ${day(view.opened)}${view.closed ? ` \u00b7 closed ${day(view.closed)}` : ""} \u00b7 conviction ${view.conviction} out of 5`,
+  openChartSheet(`${view.idea}. ${view.name}`, `Opened ${day(view.opened)}${view.closed ? ` \u00b7 closed ${day(view.closed)}` : ""}${view.conviction ? ` \u00b7 conviction ${view.conviction} out of 5` : ""}`,
     el("p", { class: "lead-in" }, view.reason),
     view.status !== "new" && view.change && el("p", {}, el("strong", {}, view.closed ? "Why it closed: " : "Latest review: "), view.change),
     view.challenge && el("p", {}, el("strong", {}, "Case against: "), view.challenge),
     paragraphs(view.commentary),
-    el("p", {}, el("strong", {}, "Wrong if: "), view.wrong_if),
-    statsTable(["Position", "Ticker", view.closed ? "Last amount" : "Amount"], [view.long && ["Long", view.long, size(view.long_weight)], view.short && ["Short", view.short, size(view.short_weight)]].filter(Boolean)),
+    view.signs && el("p", {}, el("strong", {}, `${ideas.signs_label}: `), view.signs),
+    view.wrong_if && el("p", {}, el("strong", {}, "Wrong if: "), view.wrong_if),
+    !view.closed && ideas.hold_days && el("p", {}, el("strong", {}, "Closes: "), `in ${ideas.days_left[view.idea]} business days unless there is fresh news. The last was on ${day(view.refreshed)}.`),
+    statsTable(["Position", "Ticker", view.closed ? "Last amount" : "Amount"], view.basket
+      ? view.legs.map((leg) => [`${leg.weight > 0 ? "Long" : "Short"} ${assetName(leg.symbol)}`, leg.symbol, size(leg.weight)])
+      : [view.long && ["Long", view.long, size(view.long_weight)], view.short && ["Short", view.short, size(view.short_weight)]].filter(Boolean)),
     el("p", { class: "muted small" }, result === undefined ? "No result yet. The first return is that of the day after the view is traded." : view.closed ? `Result in the portfolio: ${dollars(result)}.` : `Result since it opened: ${dollars(result)}. It is ${ideas.drawdowns[view.idea].toFixed(1)} SD below its best point.`),
     view.sources.length > 0 && [el("h3", {}, "Sources"), el("ul", { class: "stories" }, view.sources.map((item) => el("li", {},
       el("a", { href: safeLink(item.link), target: "_blank", rel: "noopener noreferrer" }, el("span", { class: "t" }, item.title),
         el("small", {}, [item.source, item.time && day(item.time.slice(0, 10))].filter(Boolean).join(" \u00b7 "))))))]);
 }
 
-/* Every asset's weight over time in one chart. The picked asset stands out and the rest stay grey. */
-function weightsChart() {
-  const { dates, amounts: weights } = ideas.timeline, symbols = Object.keys(weights);
-  if (!symbols.length) return "";
-  if (!symbols.includes(picked.asset)) picked.asset = symbols.reduce((a, b) => (Math.abs(weights[b].at(-1)) > Math.abs(weights[a].at(-1)) ? b : a));
+/* Several lines in one chart. The chosen one stands out and the rest stay grey. */
+function linesChart(title, dates, lines, chosenName, nameOf, format) {
+  const names = Object.keys(lines);
   const width = Math.min(document.documentElement.clientWidth, 720) - 24, height = 200, right = 68, top = 12, bottom = 24;
-  const { low, high, span } = range([...symbols.flatMap((symbol) => weights[symbol]), 0]);
+  const { low, high, span } = range([...names.flatMap((name) => lines[name]), 0]);
   const x = (i) => (dates.length === 1 ? (width - right) / 2 : 6 + (i / (dates.length - 1)) * (width - right - 12));
   const y = (v) => top + (1 - (v - low) / span) * (height - top - bottom);
-  const values = weights[picked.asset], format = dollars;
-  const text = `${assetName(picked.asset)}: ${format(values.at(-1))} on ${day(dates.at(-1))}`;
-  const node = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Weights over time. ${text}` });
+  const values = lines[chosenName];
+  const text = `${nameOf(chosenName)}: ${format(values.at(-1))} on ${day(dates.at(-1))}`;
+  const node = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${title}. ${text}` });
   const labels = [];
   for (const value of [0, high, low]) {
     if (labels.some((at) => Math.abs(at - y(value)) < 14)) continue;
     labels.push(y(value));
     node.append(svg("line", { class: value === 0 ? "zero-line" : "grid", x1: 4, x2: width - right, y1: y(value), y2: y(value) }),
-      svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, value === 0 ? "0" : dollars(value)));
+      svg("text", { x: width, y: y(value) + 4, "text-anchor": "end" }, value === 0 ? "0" : format(value)));
   }
   const ticks = dates.length === 1 ? [[0, day(dates[0])]] : dateTicks(dates);
   for (const [i, words] of ticks) if (dates.length === 1 || (x(i) > 20 && x(i) < width - right - 12)) node.append(svg("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, words));
-  for (const symbol of [...symbols.filter((s) => s !== picked.asset), picked.asset]) {
-    const chosen = symbol === picked.asset;
-    if (dates.length > 1) node.append(svg("path", { class: `line ${chosen ? "chosen" : "faint"}`, d: linePath(weights[symbol], x, y) }));
-    if (dates.length === 1 || chosen) node.append(svg("circle", { class: chosen ? "chosen-dot" : "faint-dot", r: 4, cx: x(dates.length - 1), cy: y(weights[symbol].at(-1)) }));
+  for (const name of [...names.filter((name) => name !== chosenName), chosenName]) {
+    const chosen = name === chosenName;
+    if (dates.length > 1) node.append(svg("path", { class: `line ${chosen ? "chosen" : "faint"}`, d: linePath(lines[name], x, y) }));
+    if (dates.length === 1 || chosen) node.append(svg("circle", { class: chosen ? "chosen-dot" : "faint-dot", r: 4, cx: x(dates.length - 1), cy: y(lines[name].at(-1)) }));
   }
   const cross = svg("line", { class: "cross", y1: top, y2: height - bottom, visibility: "hidden" }), readout = el("p", { class: "readout" }, text);
   node.append(cross);
@@ -77,12 +81,19 @@ function weightsChart() {
     const i = Math.max(0, Math.min(dates.length - 1, Math.round(((at - 6) / (width - right - 12)) * (dates.length - 1))));
     for (const key of ["x1", "x2"]) cross.setAttribute(key, x(i));
     cross.setAttribute("visibility", "visible");
-    readout.textContent = `${assetName(picked.asset)}: ${format(values[i])} on ${day(dates[i], { year: "numeric" })}`;
+    readout.textContent = `${nameOf(chosenName)}: ${format(values[i])} on ${day(dates[i], { year: "numeric" })}`;
   };
   node.addEventListener("pointerdown", track);
   node.addEventListener("pointermove", track);
   node.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); readout.textContent = text; });
   return el("div", { class: "chart curve" }, readout, node);
+}
+
+function weightsChart() {
+  const { dates, amounts } = ideas.timeline, symbols = Object.keys(amounts);
+  if (!symbols.length) return "";
+  if (!symbols.includes(picked.asset)) picked.asset = symbols.reduce((a, b) => (Math.abs(amounts[b].at(-1)) > Math.abs(amounts[a].at(-1)) ? b : a));
+  return linesChart("Weights over time", dates, amounts, picked.asset, assetName, dollars);
 }
 
 function weightsTable() {
@@ -103,7 +114,7 @@ function sizingTable() {
       el("th", { scope: "row" }, `${view.idea}. ${view.name}`),
       el("td", { class: "move" }, share(view.vol)),
       el("td", { class: "move" }, view.long && view.short ? `${view.multiplier.toFixed(2)}\u00d7` : "\u2014"),
-      el("td", { class: "move" }, share(view.erc_weight)), el("td", { class: "move latest" }, plainDollars(view.weight * ideas.notional))))));
+      el("td", { class: "move" }, share(view.erc_weight, view.erc_weight > 0.9995 ? 0 : 1)), el("td", { class: "move latest" }, plainDollars(view.weight * ideas.notional))))));
 }
 
 function performancePart() {
@@ -119,8 +130,8 @@ async function download(name, button) {
   const words = button.textContent;
   button.disabled = true;
   try {
-    const csv = (ideas.files ?? await loadHistory("ideas-data"))[name];
-    const link = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `ai-portfolio-${name}.csv` });
+    const csv = (ideas.files ?? await loadHistory(`ideas-${ideas.id}`))[name];
+    const link = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `ai-portfolio-${ideas.id}-${name}.csv` });
     document.body.append(link);
     link.click();
     link.remove();
@@ -132,37 +143,93 @@ async function download(name, button) {
   button.disabled = false;
 }
 
+function openPortfolio(id) {
+  picked.portfolio = id;
+  renderIdeas();
+  renderChips();
+  scrollTo(0, 0);
+}
+
+/* Correlations as a triangle. Columns carry the numbers of the rows to fit a phone. */
+function alikeTable(values) {
+  const listed = portfolios.portfolios;
+  return el("table", { class: "screen alike" }, headRow([["Portfolio"], ...listed.slice(0, -1).map((_, i) => [String(i + 1), "c-corr"])]),
+    el("tbody", {}, listed.map((row, i) => el("tr", { class: "still" }, el("th", { scope: "row" }, `${i + 1}. ${row.name}`),
+      listed.slice(0, -1).map((column, j) => {
+        const value = j < i ? values[row.id][column.id] : undefined;
+        return el("td", { class: "move", style: value ? `background:rgb(var(--${value > 0 ? "hot" : "cold"}) / ${(Math.abs(value) * 0.45).toFixed(2)})` : "" }, value === undefined ? "" : value === null ? "\u2014" : corr(value));
+      })))));
+}
+
+function comparePart(block) {
+  const { portfolios: listed, comparison } = portfolios, { dates, stats, lines } = comparison;
+  const nameOf = (id) => listed.find((item) => item.id === id).name, percent = (value) => `${signed(value * 100, 2)}%`;
+  if (!lines[picked.line]) picked.line = Object.keys(lines)[0];
+  return [
+    block(el("h2", {}, "Six ways to invest"),
+      el("p", { class: "muted small" }, `Each portfolio runs on its own ${plainDollars(listed[0].notional)}, aims for ${share(listed[0].target_vol, 0)} volatility a year with at most ${listed[0].max_leverage}x leverage, and never sees the others\u2019 views. Tap one to open it.`),
+      el("table", { class: "screen compare" }, headRow([["Portfolio"], ["Views", "c-views"], ["Return", "c-figure"], ["Max fall", "c-figure"], ["Sharpe", "c-figure"]]),
+        el("tbody", {}, listed.map((item) => {
+          const made = dates.length > 1 && stats[item.id];
+          return el("tr", { onclick: () => openPortfolio(item.id) },
+            el("th", { scope: "row" }, el("button", {}, item.name, el("small", {}, item.motto))),
+            el("td", { class: "move" }, String(item.views.length)),
+            el("td", { class: "move latest" }, made ? percent(made.return) : "\u2014"),
+            el("td", { class: "move" }, made ? share(made.drawdown, 2) : "\u2014"),
+            el("td", { class: "move" }, made && made.sharpe !== null ? signed(made.sharpe, 1) : "\u2014"));
+        }))),
+      el("p", { class: "muted small", style: "margin-top:8px" }, `${dates.length > 1 ? `Results count from ${day(dates[0], { year: "numeric" })}, the first day all of them were running, so the figures can differ from a portfolio\u2019s own page.` : "Results start once the first day after all of them were traded has closed."} Max fall is the largest drop from a best point. Sharpe needs ${comparison.min_days} days of results.`)),
+    dates.length > 1 && block(el("h2", {}, "Return over time"), linesChart("Return over time", dates, lines, picked.line, nameOf, percent),
+      el("div", { class: "switch assets", role: "group", "aria-label": "Portfolio to highlight" }, Object.keys(lines).map((id) => el("button", {
+        "aria-pressed": String(id === picked.line), onclick: () => { picked.line = id; renderIdeas(); } }, nameOf(id))))),
+    block(el("h2", {}, "How alike they are"),
+      el("p", { class: "muted small" }, "Correlations if today\u2019s weights had been held for the past year. Near 1 means two portfolios are making the same bet, 0 means unrelated ones, and \u22121 opposite ones."),
+      alikeTable(comparison.today),
+      comparison.realised && [el("h3", {}, "In actual results"), el("p", { class: "muted small" }, `Correlations of daily returns over ${comparison.days} days.`), alikeTable(comparison.realised)]),
+  ];
+}
+
+const reviewNote = () => ({
+  weekly: ` Last reviewed for ${day(ideas.reviewed ?? ideas.date, { weekday: "short" })}. The next review follows Friday\u2019s close, and sizes are updated every weekday.`,
+  monthly: ` Last rebalanced for ${day(ideas.reviewed ?? ideas.date, { weekday: "short" })}. The next one is on the first weekday of the month.`,
+}[ideas.review] ?? "");
+
 function renderIdeas() {
-  $("tab-ideas").hidden = !ideas;
-  if (!ideas) return state.view === "ideas" && show("markets");
-  const { views, removed } = ideas;
+  $("tab-ideas").hidden = !portfolios;
+  if (!portfolios) return state.view === "ideas" && show("markets");
   const block = (...body) => el("div", { class: "block" }, body);
+  ideas = portfolios.portfolios.find((item) => item.id === picked.portfolio);
+  if (!ideas) {
+    picked.portfolio = "compare";
+    return $("ideas").replaceChildren(...comparePart(block).filter(Boolean));
+  }
+  const { views, removed } = ideas, byRule = ideas.review === "monthly";
   $("ideas").replaceChildren(
     ideas.by === "carried" ? el("p", { class: "notice" }, `The AI review did not run for ${day(ideas.date)}. These are the previous views with updated weights.`) : "",
-    block(el("h2", {}, "Positioning"), paragraphs(ideas.commentary),
-      el("p", { class: "muted small" }, `For ${day(ideas.date, { weekday: "short" })}, using the close of ${day(ideas.data_date, { weekday: "short" })}. Written by AI, not financial advice.`)),
+    block(el("h2", {}, ideas.name), el("p", { class: "muted small" }, ideas.about), el("h3", {}, byRule ? "How it works" : "Positioning"), paragraphs(ideas.commentary),
+      el("p", { class: "muted small" }, `For ${day(ideas.date, { weekday: "short" })}, using the close of ${day(ideas.data_date, { weekday: "short" })}.${reviewNote()} ${byRule ? "Set by fixed rules" : "Written by AI"}, not financial advice.`)),
     views.length ? block(el("h2", {}, "Portfolio weights"),
       el("p", { class: "muted small" }, `${ideas.capped ? `At the ${ideas.max_leverage}x leverage cap, so expected volatility is ${share(ideas.vol)} a year, below the ${share(ideas.target_vol, 0)} target,` : `Sized for ${share(ideas.target_vol, 0)} expected volatility a year`} on ${plainDollars(ideas.notional)}, the same amount every day. Longs and shorts together are ${plainDollars(ideas.gross * ideas.notional)}, or ${ideas.gross.toFixed(1)}x, and net ${dollars(ideas.net * ideas.notional)}.`),
       weightsTable()) : "",
-    block(el("h2", {}, "Views"),
-      views.length ? [el("p", { class: "muted small" }, "Conviction runs from 1, the lowest, to 5. Tap a view for the full reasoning."),
+    block(el("h2", {}, ideas.id === "thematic" ? "Themes" : byRule ? "Groups" : "Views"),
+      views.length ? [el("p", { class: "muted small" }, byRule ? "Tap a group for what it holds." : `Conviction runs from 1, the lowest, to 5. Tap a ${ideas.id === "thematic" ? "theme for its basket and" : "view for"} the full reasoning.`),
         viewsTable(views),
-        el("p", { class: "muted small", style: "margin-top:8px" }, "Days are weekdays since the view opened. Return is the view on its own, long less short at equal size, with dividends and interest but not its weight. Sharpe puts that return at a yearly rate and divides it by one-year volatility, so it swings widely in the first weeks.")]
+        el("p", { class: "muted small", style: "margin-top:8px" }, `Days are weekdays since the ${byRule ? "group" : "view"} opened. Return is the ${byRule ? "group" : "view"} on its own, ${views[0].basket ? "per dollar of its longs plus shorts" : "long less short at equal size"}, with dividends and interest but not its weight. Sharpe puts that return at a yearly rate and divides it by one-year volatility, so it swings widely in the first weeks.`)]
         : el("p", {}, "No view is compelling enough today, so the portfolio is empty."),
-      removed.length > 0 && [el("h3", {}, "Removed in this review"), removed.map((item) => el("p", { class: "gone" }, el("strong", {}, `${item.idea}. ${item.name}. `), item.change))]),
+      removed.length > 0 && [el("h3", {}, "Removed today"), removed.map((item) => el("p", { class: "gone" }, el("strong", {}, `${item.idea}. ${item.name}. `), item.change))]),
     block(el("h2", {}, "Performance"), performancePart(),
       el("p", { class: "muted small" }, "Weights are traded at the close of their date and earn from the next day. Daily results are added up, not compounded. Includes dividends and the interest paid or earned to hold each position, but not trading or borrowing fees.")),
     views.length ? block(el("h2", {}, "How the views are sized"),
-      el("p", { class: "muted small" }, `Equal risk weights (ERC) add up to 100% and give every view the same share of risk. Correlations are shrunk by 25% first. They are then multiplied by ${ideas.scale.toFixed(2)}${ideas.capped ? `, the most the ${ideas.max_leverage}x cap allows` : ` to reach ${share(ideas.target_vol, 0)} volatility`}. In a long-short view, size is the short side, and the long side is the ratio times that, so both sides are equally volatile. Conviction does not change the size.`),
+      el("p", { class: "muted small" }, `Equal risk weights (ERC) add up to 100% and give every view the same share of risk. Correlations are shrunk by 25% first. They are then multiplied by ${ideas.scale.toFixed(2)}${ideas.capped ? `, the most the ${ideas.max_leverage}x cap allows` : ` to reach ${share(ideas.target_vol, 0)} volatility`}. ${views[0].basket ? "Size is a basket\u2019s longs plus shorts, and the instruments inside it share its risk equally." : "In a long-short view, size is the short side, and the long side is the ratio times that, so both sides are equally volatile."}${byRule ? "" : " Conviction does not change the size."}`),
       sizingTable()) : "",
     block(el("h2", {}, "Weights over time"),
       ideas.timeline.dates.length === 1 && el("p", { class: "muted small" }, "Weights are stored from today on, so the lines start from the second day."),
       weightsChart(),
       el("div", { class: "switch assets", role: "group", "aria-label": "Asset to highlight" }, Object.keys(ideas.timeline.amounts).map((symbol) => el("button", {
         "aria-pressed": String(symbol === picked.asset), onclick: () => { picked.asset = symbol; renderIdeas(); } }, assetName(symbol))))),
-    block(el("h2", {}, "Historical views"),
+    !byRule && block(el("h2", {}, "Historical views"),
       ideas.closed.length ? [el("p", { class: "muted small" }, "Closed views, the latest first. A view is sold at the close of its closing date, and its days, return and Sharpe stop there. Tap one for why it closed."), viewsTable(ideas.closed, true)]
-        : el("p", {}, "No view has closed yet.")),
+        : el("p", {}, "No view has closed yet.")) || "",
     block(el("h2", {}, "Download the data"), el("div", { class: "switch" },
       [["views", "Views"], ["weights", "Weights"], ["performance", "Performance"]].map(([name, words]) => el("button", { onclick: (event) => download(name, event.currentTarget) }, words))),
       el("p", { class: "muted small", style: "margin-top:8px" }, "CSV files with every day so far.")));

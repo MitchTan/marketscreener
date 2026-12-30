@@ -1,18 +1,21 @@
-"""Step 7: the AI's portfolio views, reviewed once for every weekday.
+"""Step 7: the AI portfolios, one for each investing style in pipeline/styles.py.
 
-Claude first decides whether each of yesterday's views still holds, then adds new ones. pipeline/portfolio.py
-turns the views into weights. Every day is stored as it was published in data/portfolio/days.json and never
-changed after that day's close, so the track record has no hindsight in it. The CSV files beside it hold the
-same history as plain tables, for portfolio construction and backtests.
+Claude first decides whether each open view still holds, then adds new ones. pipeline/portfolio.py
+turns the views into weights. Every day is stored as it was published in data/portfolio/days.json, or
+sentiment-days.json and so on for the other styles, and never changed after that day's close, so the track record
+has no hindsight in it. The CSV files beside it hold the same history as plain tables, for portfolio construction
+and backtests. Each style is reviewed on its own and never sees the views of another.
 
 Weights dated D use the close before D. On a Monday morning in Singapore the views made on Saturday are
 reviewed once more, to take in the weekend's news.
 """
 import csv
+import functools
 import io
 import os
 import sys
 import time
+import traceback
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
@@ -22,19 +25,18 @@ import anthropic
 import requests
 from pydantic import BaseModel, ValidationError
 
-from . import carry, portfolio
+from . import carry, portfolio, styles
 from .common import RELEASES, ROOT, SITE_DATA, SITE_HISTORY, SUMMARIES, USER_AGENT, assets, load_config, read_json, series_symbols, write_json
 from .context import market_context, number_headlines
 from .days import weekdays
 from .news import fetch, parse_feed
 from .prices import read_series
 from .screen import align, combine
+from .styles import MACRO, STYLES, Style
 from .summary import is_weekend_edition
 
 MODEL = os.environ.get("SUMMARY_MODEL") or "claude-opus-5-6"
 FOLDER = ROOT / "data" / "portfolio"
-STORE = FOLDER / "days.json"
-MAX_VIEWS = 12
 MIN_VOL = 0.02  # a view that hardly moves, such as a pegged currency, would need a huge position
 NO_PRICES = "Its prices are no longer available."
 CURRENCY_RULE = "Currency views are now long only against the Singapore dollar."
@@ -124,7 +126,10 @@ def trade_day(now: datetime) -> date:
 
 
 def breaks_currency_rule(view: dict) -> bool:
-    """Currencies may only be held long against the Singapore dollar: never short, and never against another asset."""
+    """Currencies may only be held long against the Singapore dollar: never short, and never against another asset.
+    A basket may hold a long currency beside its other instruments."""
+    if "basket" in view:
+        return any(symbol.endswith("SGD") and side < 0 for symbol, side in view["basket"].items())
     return any(view[leg].endswith("SGD") for leg in ("long", "short")) and bool(view["short"])
 
 
@@ -138,6 +143,21 @@ def review_due(last: dict | None, as_of: str, now: datetime) -> bool:
         return False
     return last["data_date"] < as_of or last["by"] != "claude" or any(map(breaks_currency_rule, last["views"])) or is_weekend_edition(date.fromisoformat(as_of), now) and \
         not is_weekend_edition(date.fromisoformat(as_of), datetime.fromisoformat(last["generated_at"]))
+
+
+def next_step(style: Style, records: list[dict], as_of: str, now: datetime) -> str | None:
+    """"review" to ask Claude, "hold" to store a new day with the same views, or None if the day is already done."""
+    last = records[-1] if records else None
+    if style.review == "daily" or not last:
+        return "review" if review_due(last, as_of, now) else None
+    day = trade_day(now)
+    if last["date"] > day.isoformat() or last["date"] < day.isoformat() and last["data_date"] >= as_of:
+        return None
+    if style.review == "weekly":  # the first run for a new week follows Friday's close
+        week = lambda text: date.fromisoformat(text).isocalendar()[:2]
+        if not any(record["by"] == "claude" and week(record["date"]) == day.isocalendar()[:2] for record in records[-7:]):
+            return "review"
+    return "hold" if last["date"] < day.isoformat() else None
 
 
 # ---- What Claude reads
@@ -177,6 +197,18 @@ def plain_text(value, skip=("sources", "source_ids", "link", "by", "model", "as_
     return [text for item in value for text in plain_text(item)] if isinstance(value, list) else []
 
 
+def recent_briefings(today: dict | None, folder=SUMMARIES, days: int = 7) -> list[str]:
+    """Every briefing of the past week in full except the latest, which is already in the market data."""
+    if not today:
+        return []
+    first = (date.fromisoformat(today["as_of"]) - timedelta(days=days)).isoformat()
+    lines = ["", "## The other briefings of the past week, in full"]
+    for path in sorted(folder.glob("*.json")):
+        if first < path.stem[:10] <= today["as_of"] and (item := read_json(path))["generated_at"] < today["generated_at"]:
+            lines += ["", f"### {path.stem}", *plain_text(item)]
+    return lines
+
+
 def briefing_lines(today: dict | None, folder=SUMMARIES, days: int = NEWS_DAYS) -> list[str]:
     """The latest briefing in full, then the headline and overview of the ones before it."""
     if not today:
@@ -213,7 +245,14 @@ def pattern_lines(screen: dict, closes: dict, weekly: dict) -> list[str]:
     return lines
 
 
-def view_lines(last: dict | None, records: list[dict], results: dict, today: str, limit: float) -> list[str]:
+def held_text(view: dict) -> str:
+    if "basket" in view:
+        sides = [", ".join(symbol for symbol, side in view["basket"].items() if side == sign) or "nothing" for sign in (1, -1)]
+        return f"(long {sides[0]}, short {sides[1]})"
+    return f"(long {view['long'] or 'nothing'}, short {view['short'] or 'nothing'})"
+
+
+def view_lines(last: dict | None, records: list[dict], results: dict, today: str, limit: float, style: Style = MACRO) -> list[str]:
     if not last or not last["views"]:
         lines = ["## Open views", "None. The portfolio is empty, so reviews is an empty list."]
     else:
@@ -223,27 +262,34 @@ def view_lines(last: dict | None, records: list[dict], results: dict, today: str
             fall = results["drawdowns"].get(view["idea"], 0.0)
             if fall >= limit:
                 lines.append(f"DRAWDOWN ALERT for idea {view['idea']}: it is {fall:.1f} SD of its one-month return below its best point.")
-            lines += [f"Idea {view['idea']}: {view['name']} (long {view['long'] or 'nothing'}, short {view['short'] or 'nothing'}). Opened {view['opened']}. "
+            lines += [f"Idea {view['idea']}: {view['name']} {held_text(view)}. Opened {view['opened']}. "
                       f"Result so far {result}. Conviction {view['conviction']} of 5. Size {view['weight'] * 100:.0f}% of capital.",
                       f"Reason: {view['reason']}", f"Commentary: {view['commentary']}", f"Wrong if: {view['wrong_if']}"]
+            if view.get("signs"):
+                lines.append(f"Signs: {view['signs']}")
+            if style.hold_days:
+                used = styles.days_held(view, today)
+                lines.append(f"{used} of {style.hold_days} business days used{'. It closes today without fresh news' if used >= style.hold_days else ''}. "
+                             f"Only headlines published after {view['refreshed_at'][:16]} UTC can count as fresh.")
     first = (date.fromisoformat(today) - timedelta(days=NEWS_DAYS)).isoformat()
     closed = [f"{record['date']}: {item['name']}. {item['change']}" for record in records if record["date"] >= first for item in record["removed"]]
     return lines + (["", "## Views closed in the past month", *closed] if closed else [])
 
 
-def ask_claude(prompt: str) -> tuple[Recommendation, str]:
+def ask_claude(prompt: str | list[dict], system: str = SYSTEM, answer: type[BaseModel] = Recommendation) -> tuple[BaseModel, str]:
     response = anthropic.Anthropic().beta.messages.parse(
         model=MODEL,
         max_tokens=20000,
         output_config={"effort": "medium"},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
-        system=SYSTEM,
+        system=system,
         messages=[{"role": "user", "content": prompt}],
-        output_format=Recommendation,
+        output_format=answer,
     )
     usage = response.usage
-    print(f"Ideas: {usage.input_tokens} tokens in, {usage.output_tokens} out, {response.model}")
+    print(f"Ideas: {usage.input_tokens} tokens in, {usage.cache_creation_input_tokens or 0} written to the cache, "
+          f"{usage.cache_read_input_tokens or 0} read from it, {usage.output_tokens} out, {response.model}")
     if response.stop_reason != "end_turn" or response.parsed_output is None:
         raise RuntimeError(f"no usable answer: {response.stop_reason}")
     return response.parsed_output, response.model
@@ -262,52 +308,103 @@ def cited(ids: list[int], headlines: list[dict]) -> list[dict]:
     return [{k: headlines[i][k] for k in ("title", "link", "source", "time")} for i in dict.fromkeys(ids) if 0 <= i < len(headlines)]
 
 
-def apply(answer: Recommendation, last: dict | None, headlines: list[dict], weekly: dict, names: dict[str, str], next_id: int, day: str, alerts: set[int] = frozenset()) -> tuple[list[dict], list[dict], int]:
+def gone(view: dict, why: str, **more) -> dict:
+    return {"idea": view["idea"], "name": view["name"], "opened": view["opened"], "change": why} | more
+
+
+def drafted(idea: BaseModel, style: Style) -> dict | None:
+    """What a new idea holds, or None if its shape does not fit the style."""
+    if style is MACRO:
+        return {"long": idea.long.strip(), "short": idea.short.strip()}
+    long, short = ([symbol.strip() for symbol in side if symbol.strip()] for side in (idea.long, idea.short))
+    if style.basket:
+        fewest, most = style.basket
+        fits = fewest <= len(long) + len(short) <= most and len({*long, *short}) == len(long) + len(short) and idea.title.strip()
+        return {"long": "", "short": "", "basket": dict.fromkeys(long, 1) | dict.fromkeys(short, -1)} if fits else None
+    return {"long": "".join(long), "short": "".join(short)} if max(len(long), len(short)) <= 1 else None
+
+
+def problem_with(draft: dict | None, views: list[dict], weekly: dict, names: dict[str, str], style: Style, blocked: list[set]) -> str | None:
+    if draft is None:
+        return "wrong number of assets"
+    held = portfolio.symbols(draft)
+    if not held or not held <= weekly.keys() or not held <= names.keys():
+        return "unknown or unpriced asset"
+    if draft["long"] and draft["long"] == draft["short"]:
+        return "same asset on both sides"
+    if any(held == portfolio.symbols(view) for view in views):
+        return "same assets as an open view"
+    if held in blocked:
+        return "closed by rule today"
+    if breaks_currency_rule(draft):
+        return "currency that is not long only against SGD"
+    if len(views) >= style.max_views:
+        return "too many views"
+    vols = [portfolio.annual_vol(weekly[symbol]) for symbol in draft["basket"]] if "basket" in draft else [portfolio.measure(draft, weekly)["vol"]]
+    return "hardly moves" if min(vols) < MIN_VOL else None
+
+
+def apply(answer: BaseModel, last: dict | None, headlines: list[dict], weekly: dict, names: dict[str, str], next_id: int, day: str, alerts: set[int] = frozenset(),
+          style: Style = MACRO, now: str = "", blocked: list[set] = ()) -> tuple[list[dict], list[dict], int]:
     """The views that stay and the new ones, the removed ones, and the next idea number."""
     reviews, views, removed = {review.idea: review for review in answer.reviews}, [], []
+    fields = ("reason", "commentary", "wrong_if", "conviction") + (() if style is MACRO else ("signs",))
     for old in last["views"] if last else []:
         review = reviews.get(old["idea"])
-        priced = all(symbol in weekly for symbol in (old["long"], old["short"]) if symbol)
-        if not priced or breaks_currency_rule(old) or review and not review.holds:
-            removed.append({"idea": old["idea"], "name": old["name"], "opened": old["opened"],
-                            "change": NO_PRICES if not priced else CURRENCY_RULE if breaks_currency_rule(old) else review.change})
+        sources = cited(review.source_ids, headlines) if review else []
+        # Where views are held for fresh news, only a new headline reopens the question.
+        fresh = bool(style.hold_days and review and review.fresh_news and any(item["time"] > old["refreshed_at"] for item in sources))
+        judged = review and (fresh or not style.hold_days)
+        if not portfolio.symbols(old) <= weekly.keys() or breaks_currency_rule(old) or judged and not review.holds:
+            removed.append(gone(old, NO_PRICES if not portfolio.symbols(old) <= weekly.keys() else CURRENCY_RULE if breaks_currency_rule(old) else review.change))
             continue
         view = dict(old) | {"status": "new" if old["opened"] == day else "kept"}
-        if review:
-            view |= {k: getattr(review, k) for k in ("change", "reason", "commentary", "wrong_if", "conviction")}
+        if judged:
+            view |= {k: getattr(review, k) for k in ("change", *fields)}
             view["challenge"] = review.challenge if old["idea"] in alerts else ""
             if old["idea"] in alerts:
                 view["conviction"] = min(view["conviction"], old["conviction"])
             view["status"] = "new" if old["opened"] == day else "kept" if view["conviction"] == old["conviction"] else "changed"
-            view["sources"] = cited(review.source_ids, headlines) or old["sources"]
+            view["sources"] = sources or old["sources"]
+            if fresh:
+                view |= {"refreshed": day, "refreshed_at": now}
+        elif review:
+            view["change"] = "No fresh news, so the view stays as it was."
         else:
             print(f"Idea {old['idea']} was not reviewed, so it stays as it was")
+        if style.hold_days and styles.days_held(view, day) >= style.hold_days:
+            removed.append(gone(old, f"Closed by rule: {style.hold_days} business days without fresh news."))
+            continue
         views.append(view)
     for idea in answer.new_ideas:
-        long, short = idea.long.strip(), idea.short.strip()
-        legs = {symbol for symbol in (long, short) if symbol}
-        problem = ("unknown or unpriced asset" if not legs or not legs <= weekly.keys() or not legs <= names.keys()
-                   else "same asset on both sides" if long == short
-                   else "same assets as an open view" if any(legs == {v["long"], v["short"]} - {""} for v in views)
-                   else "currency that is not long only against SGD" if breaks_currency_rule({"long": long, "short": short})
-                   else "too many views" if len(views) >= MAX_VIEWS
-                   else "hardly moves" if portfolio.measure({"long": long, "short": short}, weekly)["vol"] < MIN_VOL else None)
+        draft = drafted(idea, style)
+        problem = problem_with(draft, views, weekly, names, style, blocked)
         if problem:
             print(f"New idea not used: {problem}")
             continue
-        views.append({"idea": next_id, "opened": day, "status": "new", "long": long, "short": short, "name": view_name(long, short, names),
-                      "change": "", "challenge": "", "sources": cited(idea.source_ids, headlines)}
-                     | {k: getattr(idea, k) for k in ("reason", "commentary", "wrong_if", "conviction")})
+        name = idea.title.strip() if style.basket else view_name(draft["long"], draft["short"], names)
+        views.append({"idea": next_id, "opened": day, "status": "new"} | draft | {"name": name, "change": "", "challenge": "", "sources": cited(idea.source_ids, headlines)}
+                     | {k: getattr(idea, k) for k in fields} | ({"refreshed": day, "refreshed_at": now} if style.hold_days else {}))
         next_id += 1
     return views, removed, next_id
 
 
+def stopped(last: dict | None, results: dict, style: Style) -> tuple[dict | None, list[dict]]:
+    """Close the views that have lost too much from their best point, before Claude sees the rest."""
+    if not last or not style.stop_sd:
+        return last, []
+    falls = {view["idea"]: results["drawdowns"].get(view["idea"], 0.0) for view in last["views"]}
+    out = [gone(view, f"Closed by rule: {falls[view['idea']]:.1f} SD below its best point, past the limit of {style.stop_sd} SD.", stopped=sorted(portfolio.symbols(view)))
+           for view in last["views"] if falls[view["idea"]] >= style.stop_sd]
+    return last | {"views": [view for view in last["views"] if falls[view["idea"]] < style.stop_sd]}, out
+
+
 def carried(last: dict, weekly: dict) -> tuple[list[dict], list[dict]]:
-    """Yesterday's views, for a day when Claude could not be asked. Their sizes are still updated."""
-    priced = [v for v in last["views"] if all(symbol in weekly for symbol in (v["long"], v["short"]) if symbol)]
+    """Yesterday's views, for a day when Claude was not or could not be asked. Their sizes are still updated."""
+    priced = [v for v in last["views"] if portfolio.symbols(v) <= weekly.keys()]
     kept = [v for v in priced if not breaks_currency_rule(v)]
-    gone = [{"idea": v["idea"], "name": v["name"], "opened": v["opened"], "change": CURRENCY_RULE if v in priced else NO_PRICES} for v in last["views"] if v not in kept]
-    return [dict(v) | {"status": "kept", "change": "", "challenge": ""} for v in kept], gone
+    out = [gone(v, CURRENCY_RULE if v in priced else NO_PRICES) for v in last["views"] if v not in kept]
+    return [dict(v) | {"status": "kept", "change": "", "challenge": ""} for v in kept], out
 
 
 # ---- Output
@@ -324,13 +421,22 @@ def table(columns: list[str], rows: list[list]) -> str:
     return out.getvalue()
 
 
+def view_rows(r: dict, v: dict) -> list[list]:
+    """One row for a view. A basket has one for each instrument, with that instrument's own figures."""
+    def row(long, short, long_vol, short_vol, long_weight, short_weight) -> list:
+        amounts = ("" if weight is None else round(weight * r["notional"], 2) for weight in (long_weight, short_weight))
+        return [r["date"], v["idea"], v["opened"], v["status"], long, short, v["conviction"], v["name"], v["reason"], r["data_date"], v["vol"], long_vol, short_vol, v["multiplier"],
+                v["erc_weight"], v["weight"], long_weight, short_weight, *amounts]
+
+    if "basket" not in v:
+        return [row(v["long"], v["short"], v["long_vol"], v["short_vol"], v["long_weight"], v["short_weight"])]
+    return [row(leg["symbol"], "", leg["vol"], None, leg["weight"], None) if leg["weight"] > 0 else row("", leg["symbol"], None, leg["vol"], None, leg["weight"]) for leg in v["legs"]]
+
+
 def tables(records: list[dict], results: dict) -> dict[str, str]:
     """The history as CSV text: a row per view and day, per asset and day, and per day."""
     return {
-        "views": table(VIEW_COLUMNS, [[r["date"], v["idea"], v["opened"], v["status"], v["long"], v["short"], v["conviction"], v["name"], v["reason"], r["data_date"],
-                                       v["vol"], v["long_vol"], v["short_vol"], v["multiplier"], v["erc_weight"], v["weight"], v["long_weight"], v["short_weight"],
-                                       *("" if v[leg] is None else round(v[leg] * r["notional"], 2) for leg in ("long_weight", "short_weight"))]
-                                      for r in records for v in r["views"]]),
+        "views": table(VIEW_COLUMNS, [row for r in records for v in r["views"] for row in view_rows(r, v)]),
         "weights": table(["date", "asset", "weight", "amount", "notional", "target_vol", "expected_vol", "scale"], [[r["date"], symbol, weight, r["amounts"][symbol], r["notional"], r["target_vol"], r["vol"], r["scale"]] for r in records for symbol, weight in r["weights"].items()]),
         "performance": table(["date", "weights_date", "return", "profit", "price_profit", "dividends", "interest", "cumulative_return", "cumulative_profit"],
                              [[row["date"], row["weights_date"], f"{row['return']:.8f}", *(f"{row[k]:.2f}" for k in ("profit", "price", "dividends", "interest")), f"{row['total_return']:.8f}", f"{row['total_profit']:.2f}"] for row in results["rows"]]),
@@ -350,66 +456,126 @@ def for_page(records: list[dict], results: dict) -> dict:
     }
 
 
-def main() -> None:
-    config, screen, now = load_config(), read_json(SITE_DATA / "screener.json"), datetime.now(timezone.utc)
-    as_of, day = screen["as_of"], trade_day(now).isoformat()
-    names = {a["symbol"]: a["name"] for _, a in assets(config)}
-    series = {symbol: read_series(symbol) for symbol in series_symbols(config)}
-    end = date.fromisoformat(as_of)
-    calendar = weekdays(min(end - timedelta(days=3 * 365), min(series[config["calendar_symbol"]])), end)
-    closes = {a["symbol"]: align(combine(a, series), calendar)[0] for _, a in assets(config)}
-    weekly = {symbol: returns for symbol, values in closes.items() if (returns := portfolio.weekly_returns(values))}
+class Market:
+    """What every portfolio is reviewed on. Claude's part is put together only if a review is due."""
 
-    store = read_json(STORE, {"next_id": 1, "days": []})
-    records = store["days"]
+    def __init__(self, now: datetime):
+        config = load_config()
+        self.now, self.screen = now, read_json(SITE_DATA / "screener.json")
+        self.as_of, self.day = self.screen["as_of"], trade_day(now).isoformat()
+        self.names = {a["symbol"]: a["name"] for _, a in assets(config)}
+        series = {symbol: read_series(symbol) for symbol in series_symbols(config)}
+        end = date.fromisoformat(self.as_of)
+        self.calendar = weekdays(min(end - timedelta(days=3 * 365), min(series[config["calendar_symbol"]])), end)
+        self.closes = {a["symbol"]: align(combine(a, series), self.calendar)[0] for _, a in assets(config)}
+        self.weekly = {symbol: returns for symbol, values in self.closes.items() if (returns := portfolio.weekly_returns(values))}
+
+    @functools.cached_property
+    def headlines(self) -> list[dict]:
+        news = read_json(SITE_DATA / "news.json", {"assets": {}})
+        # The briefing already sums these stories up, so their titles are enough here.
+        news["top"] = [{k: v for k, v in item.items() if k != "summary"} for item in news.get("top", [])][:TOP_STORIES]
+        return merge_headlines(number_headlines(self.screen, news, 2), theme_headlines(self.now))
+
+    @functools.cached_property
+    def text(self) -> str:
+        return "\n".join([*briefing_lines(read_json(SITE_DATA / "summary.json")), *pattern_lines(self.screen, self.closes, self.weekly), "",
+                          market_context(self.screen, self.headlines, read_json(SITE_DATA / "macro.json"), read_json(RELEASES), self.now)])
+
+
+def ask_style(style: Style, market: Market, last: dict | None, records: list[dict], results: dict, limit: float) -> tuple[BaseModel, str]:
+    today = f"Today is {market.day}. The weights will be traded at today's close."
+    if style is MACRO:
+        return ask_claude("\n".join([today, "", *view_lines(last, records, results, market.day, limit), market.text]))
+    extra = recent_briefings(read_json(SITE_DATA / "summary.json")) if style.review == "weekly" else styles.stretched_lines(market.screen) if style.id == "contrarian" else []
+    brief = ["# Your brief", style.brief, "", today, *extra, "", *view_lines(last, records, results, market.day, limit if style.alerts else float("inf"), style)]
+    # The market data comes first and is the same for every style, so only the first of them pays its full price.
+    return ask_claude([{"type": "text", "text": f"# Market data\n{market.text}", "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": "\n".join(brief)}],
+                      styles.COMMON, styles.StyleAnswer)
+
+
+def new_record(style: Style, step: str, store: dict, market: Market, results: dict, settings: dict) -> dict | None:
+    """The day's views and sizes. None if there is nothing to store yet."""
+    records, day, weekly = store["days"], market.day, market.weekly
     last = records[-1] if records else None
-    settings = read_json(ROOT / "config" / "ideas.json")
-    held = sorted({symbol for record in records for symbol in record["weights"]})
-    rates = carry.update(held, now.date())
-    income = carry.income(rates, closes, calendar)
-    if review_due(last, as_of, now):
-        results = portfolio.performance(records, closes, calendar, income)
-        alerts = {idea for idea, fall in results["drawdowns"].items() if fall >= settings["drawdown_sd"]}
+    if style.review == "monthly":
+        if step == "hold" and not styles.rebalance_due(last, day, settings["all_weather"], weekly):
+            return {k: v for k, v in last.items() if k != "removed"} | {"removed": [], "views": [dict(v) | {"status": "kept"} for v in last["views"]]}
+        views, removed = styles.benchmark_views(settings["all_weather"], weekly, day, last), []
+        record = {"by": "rules", "model": None, "commentary": styles.BENCHMARK_TEXT, "reviewed": day}
+    else:
+        rest, closed = stopped(last, results, style)
         record = None
-        if os.environ.get("ANTHROPIC_API_KEY"):
+        if step == "review" and os.environ.get("ANTHROPIC_API_KEY"):
+            alerts = {idea for idea, fall in results["drawdowns"].items() if fall >= settings["drawdown_sd"]} if style.alerts else set()
+            earlier = last["removed"] if last and last["date"] == day else []
+            blocked = [set(item["stopped"]) for item in [*earlier, *closed] if "stopped" in item]
             try:
-                news = read_json(SITE_DATA / "news.json", {"assets": {}})
-                # The briefing already sums these stories up, so their titles are enough here.
-                news["top"] = [{k: v for k, v in item.items() if k != "summary"} for item in news.get("top", [])][:TOP_STORIES]
-                headlines = merge_headlines(number_headlines(screen, news, 2), theme_headlines(now))
-                prompt = "\n".join([f"Today is {day}. The weights will be traded at today's close.", "", *view_lines(last, records, results, day, settings["drawdown_sd"]),
-                                    *briefing_lines(read_json(SITE_DATA / "summary.json")), *pattern_lines(screen, closes, weekly), "",
-                                    market_context(screen, headlines, read_json(SITE_DATA / "macro.json"), read_json(RELEASES), now)])
-                answer, model = ask_claude(prompt)
-                views, removed, store["next_id"] = apply(answer, last, headlines, weekly, names, store["next_id"], day, alerts)
-                record = {"by": "claude", "model": model, "commentary": answer.positioning}
+                answer, model = ask_style(style, market, rest, records, results, settings["drawdown_sd"])
+                views, removed, store["next_id"] = apply(answer, rest, market.headlines, weekly, market.names, store["next_id"], day, alerts, style,
+                                                         market.now.isoformat(timespec="seconds"), blocked)
+                record = {"by": "claude", "model": model, "commentary": answer.positioning, "reviewed": day}
             except (anthropic.APIError, ValidationError, ValueError, RuntimeError) as exc:
-                print(f"Ideas: Claude could not be asked, {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
+                print(f"{style.name}: Claude could not be asked, {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
         if not record and last and last["date"] < day:
-            views, removed = carried(last, weekly)
-            record = {"by": "carried", "model": None, "commentary": last["commentary"]}
-        if record:
-            if last and last["date"] == day:  # a second look on the same day replaces the first
-                removed = [item for item in last["removed"] if item["opened"] != day] + [item for item in removed if item["opened"] != day]
-                records.pop()
-            sizes = portfolio.size(views, weekly, settings["target_vol"], settings["notional"], settings["max_leverage"], settings["correlation_shrink"])
-            records.append({"date": day, "data_date": as_of, "generated_at": now.isoformat(timespec="seconds")} | record | {"views": views, "removed": removed} | sizes)
-            write_json(STORE, store)
+            views, removed = carried(rest, weekly)
+            record = {"by": "carried" if step == "review" else "held", "model": None, "commentary": last["commentary"], "reviewed": last.get("reviewed", last["date"])}
+        if not record:
+            return None
+        removed = closed + removed
+    sizes = portfolio.size(views, weekly, settings["target_vol"], settings["notional"], settings["max_leverage"], settings["correlation_shrink"])
+    return record | {"views": views, "removed": removed} | sizes
+
+
+def update(style: Style, store: dict, market: Market, income, settings: dict) -> dict | None:
+    """Store the day's portfolio if it is due, write its tables, and return what the page and the comparison need."""
+    records, day = store["days"], market.day
+    step = next_step(style, records, market.as_of, market.now)
+    if step and (record := new_record(style, step, store, market, portfolio.performance(records, market.closes, market.calendar, income), settings)):
+        if records and records[-1]["date"] == day:  # a second look on the same day replaces the first
+            record["removed"] = [item for item in [*records[-1]["removed"], *record["removed"]] if item["opened"] != day]
+            records.pop()
+        records.append(record | {"date": day, "data_date": market.as_of, "generated_at": market.now.isoformat(timespec="seconds")})
+        write_json(FOLDER / f"{style.prefix}days.json", store)
     if not records:
-        print("Ideas: none yet")
-        return
-    results = portfolio.performance(records, closes, calendar, income)
+        print(f"{style.name}: none yet")
+        return None
+    last, results = records[-1], portfolio.performance(records, market.closes, market.calendar, income)
     texts = tables(records, results)
     for name, text in texts.items():
-        (FOLDER / f"{name}.csv").write_text(text)
-    write_json(SITE_HISTORY / "ideas-data.json", texts)
+        (FOLDER / f"{style.prefix}{name}.csv").write_text(text)
+    write_json(SITE_HISTORY / f"ideas-{style.id}.json", texts)
     closed = portfolio.closed_views(records)
-    write_json(SITE_DATA / "ideas.json", for_page(records, results) | {
-        "alerts": [view["idea"] for view in records[-1]["views"] if results["drawdowns"].get(view["idea"], 0.0) >= settings["drawdown_sd"]],
-        "track": portfolio.track_record([*records[-1]["views"], *closed], results["standalone"], closes, calendar),
-        "closed": [view | {"result": round(results["ideas"].get(view["idea"], 0.0), 2)} for view in closed],
-        "missing_rates": carry.missing(rates, list(records[-1]["weights"]))})
-    print(f"Ideas for {records[-1]['date']}: {len(records[-1]['views'])} views, {records[-1]['by']}, {len(records)} days stored")
+    page = for_page(records, results) | {
+        "id": style.id, "name": style.name, "motto": style.motto, "about": style.about, "signs_label": style.signs, "review": style.review, "hold_days": style.hold_days,
+        "days_left": {str(view["idea"]): max(style.hold_days - styles.days_held(view, last["date"]), 0) for view in last["views"]} if style.hold_days else {},
+        "alerts": [view["idea"] for view in last["views"] if style.alerts and results["drawdowns"].get(view["idea"], 0.0) >= settings["drawdown_sd"]],
+        "track": portfolio.track_record([*last["views"], *closed], results["standalone"], market.closes, market.calendar),
+        "closed": [view | {"result": round(results["ideas"].get(view["idea"], 0.0), 2)} for view in closed]}
+    print(f"{style.name} for {last['date']}: {len(last['views'])} views, {last['by']}, {len(records)} days stored")
+    return {"page": page, "rows": results["rows"], "weights": last["weights"]}
+
+
+def main() -> None:
+    market, settings = Market(datetime.now(timezone.utc)), read_json(ROOT / "config" / "ideas.json")
+    stores = {style.id: read_json(FOLDER / f"{style.prefix}days.json", {"next_id": 1, "days": []}) for style in STYLES}
+    held = sorted({symbol for store in stores.values() for record in store["days"] for symbol in record["weights"]})
+    rates = carry.update(held, market.now.date())
+    income = carry.income(rates, market.closes, market.calendar)
+    done, failed = {}, []
+    for style in STYLES:
+        try:
+            if made := update(style, stores[style.id], market, income, settings):
+                done[style.id] = made
+        except Exception:  # the other portfolios are still published
+            traceback.print_exc()
+            failed.append(style.name)
+    if done:
+        for made in done.values():
+            made["page"]["missing_rates"] = carry.missing(rates, list(made["weights"]))
+        write_json(SITE_DATA / "ideas.json", {"portfolios": [made["page"] for made in done.values()], "comparison": portfolio.compare(done, market.weekly)})
+    if failed:
+        sys.exit(f"Failed: {', '.join(failed)}")
 
 
 if __name__ == "__main__":
