@@ -567,3 +567,10 @@ def test_a_new_start_date_begins_an_empty_record_and_keeps_the_old_one(run):
     pages, _, seen = run("2026-12-30", "2026-12-29", **first)
     assert [who for who, _ in seen] == ["sentiment", "horizon", "thematic", "contrarian"] and len(pages["horizon"]["views"]) == 1 and len(pages["macro"]["views"]) == 1
     assert json.loads((run.folder / "p/before-2026-12-30-days.json").read_text()) == old
+
+
+def test_a_closed_view_shows_what_was_expected_first():
+    said = lambda idea, move, days: view(idea, "A") | {"expected_move": move, "horizon_days": days}
+    days = [record("2026-12-21", view(1, "A"), view(2, "B")), record("2026-12-22", said(1, 4.0, 60), view(2, "B")), record("2026-12-23", said(1, 1.0, 20), view(2, "B")), record("2026-12-24")]
+    two, one = portfolio.closed_views(days)
+    assert (one["first_move"], one["first_horizon"], one["expected_move"]) == (4.0, 60, 1.0) and "first_move" not in two

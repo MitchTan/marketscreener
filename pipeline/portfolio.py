@@ -277,13 +277,17 @@ def track_record(views: list[dict], standalone: dict[int, float], closes: dict[s
 
 def closed_views(records: list[dict]) -> list[dict]:
     """Every view that is no longer held, as it last stood, with the latest closed first. A view closes on the date of
-    the first weights without it, and those are traded at that day's close."""
-    out = {}
+    the first weights without it, and those are traded at that day's close. first_move and first_horizon are what was
+    expected at the first review that gave an expectation, to compare with the result."""
+    out, first = {}, {}
+    for view in (view for record in records for view in record["views"]):
+        if view.get("expected_move") is not None:
+            first.setdefault(view["idea"], {"first_move": view["expected_move"], "first_horizon": view["horizon_days"]})
     for before, after in zip(records, records[1:]):
         held, why = {view["idea"] for view in after["views"]}, {item["idea"]: item["change"] for item in after["removed"]}
         for view in before["views"]:
             if view["idea"] not in held:
-                out[view["idea"]] = view | {"closed": after["date"], "change": why.get(view["idea"], ""), "status": "closed"}
+                out[view["idea"]] = view | first.get(view["idea"], {}) | {"closed": after["date"], "change": why.get(view["idea"], ""), "status": "closed"}
     return sorted(out.values(), key=lambda view: (view["closed"], view["idea"]), reverse=True)
 
 

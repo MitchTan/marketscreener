@@ -254,14 +254,16 @@ i.hike { background: rgb(var(--hot)); }
 #ideas .block p + p { margin-top: 8px; }
 #ideas .block h3 { margin-top: 20px; font-size: 15px; }
 #ideas .views .c-conviction { width: 72px; }
+#ideas .views .c-expected { width: 66px; }
+#ideas .views .c-over { width: 74px; }
 #ideas .views .c-ticker { width: 66px; }
 #ideas .views .c-since { width: 76px; }
 #ideas .views .c-closed { width: 62px; }
 #ideas .views .c-days { width: 54px; }
 #ideas .views .c-return { width: 60px; }
 .wide { overflow-x: auto; }
-.wide .screen { min-width: 548px; }
-.wide .closed { min-width: 610px; }
+.wide .screen { min-width: 688px; }
+.wide .closed { min-width: 750px; }
 .wide th:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); }
 .ticker { margin: 0 !important; padding: 0 !important; font-size: 13px; }
 .lead-in { font-size: 17px; font-weight: 600; }
