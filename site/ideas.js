@@ -246,6 +246,7 @@ function renderIdeas() {
   const { views, removed } = ideas, byRule = ideas.review === "monthly";
   $("ideas").replaceChildren(
     ideas.by === "carried" ? el("p", { class: "notice" }, `The AI review did not run for ${day(ideas.date)}. These are the previous views with updated weights.`) : "",
+    ideas.by === "claude" && ideas.news_ok === false ? el("p", { class: "notice" }, `Many news searches failed for the review of ${day(ideas.date)}, so it saw fewer headlines than usual.`) : "",
     block(el("h2", {}, ideas.name), el("p", { class: "muted small" }, ideas.about), el("h3", {}, byRule ? "How it works" : "Positioning"), paragraphs(ideas.commentary),
       el("p", { class: "muted small" }, `For ${day(ideas.date, { weekday: "short" })}, using the close of ${day(ideas.data_date, { weekday: "short" })}.${reviewNote()} ${byRule ? "Set by fixed rules" : "Written by AI"}, not financial advice.`)),
     views.length ? block(el("h2", {}, "Portfolio weights"),

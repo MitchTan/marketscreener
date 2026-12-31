@@ -574,3 +574,29 @@ def test_a_closed_view_shows_what_was_expected_first():
     days = [record("2026-12-21", view(1, "A"), view(2, "B")), record("2026-12-22", said(1, 4.0, 60), view(2, "B")), record("2026-12-23", said(1, 1.0, 20), view(2, "B")), record("2026-12-24")]
     two, one = portfolio.closed_views(days)
     assert (one["first_move"], one["first_horizon"], one["expected_move"]) == (4.0, 60, 1.0) and "first_move" not in two
+
+
+def test_a_review_without_news_is_done_again_once_from_the_day_before(run):
+    news = lambda updated: ideas.write_json(run.folder / "news.json", {"assets": {}, "updated": updated, "searched": 10})
+    news(10)
+    run("2026-12-30", "2026-12-29", macro=answer(new=[{"long": "A"}]))
+    news(0)
+    first = run("2026-12-31", "2026-12-30", macro=answer([{"idea": 1, "holds": False}], [{"long": "B"}]))[0]["macro"]
+    assert first["news_ok"] is False and [v["idea"] for v in first["views"]] == [2]
+    assert "macro" not in [who for who, _ in run("2026-12-31", "2026-12-30", macro=answer())[2]]  # still down
+    news(10)
+    pages, _, seen = run("2026-12-31", "2026-12-30")  # Claude fails, so the first one stays
+    assert "macro" in [who for who, _ in seen] and pages["macro"]["by"] == "claude" and [v["idea"] for v in pages["macro"]["views"]] == [2]
+    pages, _, seen = run("2026-12-31", "2026-12-30", macro=answer([{"idea": 1}], [{"long": "C"}]))
+    macro = pages["macro"]
+    assert "Idea 1:" in dict(seen)["macro"] and "Idea 2:" not in dict(seen)["macro"]
+    assert [(v["idea"], v["long"], v["opened"]) for v in macro["views"]] == [(1, "A", "2026-12-30"), (3, "C", "2026-12-31")]
+    assert macro["removed"] == [] and macro["closed"] == [] and macro["news_ok"] and len(macro["timeline"]["dates"]) == 2
+    assert "macro" not in [who for who, _ in run("2026-12-31", "2026-12-30", macro=answer())[2]]
+
+
+def test_only_a_marked_review_of_the_same_day_is_done_again():
+    last = {"date": "2026-12-31", "data_date": "2026-12-30", "by": "claude", "generated_at": "2026-12-31T00:10:20+00:00"}
+    due = lambda hour, back=True, **more: ideas.redo_due(last | more, "2026-12-30", datetime(2026, 12, 31, hour, tzinfo=timezone.utc), back)
+    assert due(1) and due(19) and not due(20) and not due(1, back=False)  # 3pm in New York is 20:00 UTC
+    assert not due(1, generated_at="2026-12-31T00:10:21+00:00") and due(1, news_ok=False) and not due(1, redone=True) and not due(1, by="held")

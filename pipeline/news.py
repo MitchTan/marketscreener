@@ -72,7 +72,8 @@ def main() -> None:
             out[asset["symbol"]] = previous.get(asset["symbol"], [])
             print(f"{asset['symbol']}: {exc}", file=sys.stderr)
         time.sleep(0.2)
-    write_json(path, {"generated_at": now.isoformat(timespec="seconds"), "assets": out, "top": top_stories(session, now, stored.get("top", []))})
+    write_json(path, {"generated_at": now.isoformat(timespec="seconds"), "assets": out, "top": top_stories(session, now, stored.get("top", [])),
+                      "updated": len(out) - failed, "searched": len(out)})
     print(f"News: {len(out) - failed} of {len(out)} assets updated")
 
 

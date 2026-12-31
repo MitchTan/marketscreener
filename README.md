@@ -155,6 +155,8 @@ the first day all portfolios have results. "How alike they are" correlates today
 are compelling. It reads the Markets, Insights and Econ figures, the briefings of the past month, the latest headlines, and
 headlines of the past week and month on the themes in `config/ideas.json`. On Monday morning in Singapore it reviews the views
 made on Saturday once more, to take in the weekend's news. Currency views are long only against the Singapore dollar.
+If at least half of the Google News searches failed
+for a review, a later run the same day does it again once, from the day before, if the news works by then and the 3pm New York cut-off has not passed. The first version stays in the archive.
 If Claude cannot be asked, the previous views stay and only
 their sizes change.
 

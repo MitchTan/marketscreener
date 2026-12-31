@@ -156,6 +156,16 @@ def review_due(last: dict | None, as_of: str, now: datetime) -> bool:
         not is_weekend_edition(date.fromisoformat(as_of), datetime.fromisoformat(last["generated_at"]))
 
 
+# Made while Google News was down, before records said so.
+NEWS_WAS_DOWN = {"2026-12-31T00:10:20+00:00"}
+
+
+def redo_due(last: dict | None, as_of: str, now: datetime, news_back: bool) -> bool:
+    """Whether to review a day again, once, because the news searches failed at its first review and work now."""
+    return bool(news_back and last and last["by"] == "claude" and last["date"] == trade_day(now).isoformat() and last["data_date"] == as_of
+                and not last.get("redone") and not last.get("news_ok", last["generated_at"] not in NEWS_WAS_DOWN))
+
+
 def next_step(style: Style, records: list[dict], as_of: str, now: datetime) -> str | None:
     """"review" to ask Claude, "hold" to store a new day with the same views, or None if the day is already done."""
     last = records[-1] if records else None
@@ -536,13 +546,18 @@ class Market:
         self.closes = {symbol: align(combine(asset, series), self.calendar)[0] for symbol, asset in (self.held | self.listed).items()}
         self.weekly = {symbol: returns for symbol in self.listed if (returns := portfolio.weekly_returns(self.closes[symbol]))}
         self.log = archive.Log(now, self.day, self.as_of)
+        news = read_json(SITE_DATA / "news.json", {})
+        self.news_back = 0 < news.get("searched", 0) <= 2 * news.get("updated", 0)  # at least half of the searches worked
+        self.themes_read = False
 
     @functools.cached_property
     def headlines(self) -> list[dict]:
         news = read_json(SITE_DATA / "news.json", {"assets": {}})
         # The briefing already sums these stories up, so their titles are enough here.
         news["top"] = [{k: v for k, v in item.items() if k != "summary"} for item in news.get("top", [])][:TOP_STORIES]
-        return merge_headlines(number_headlines(self.screen, news, 2), theme_headlines(self.now))
+        found, themes = theme_headlines(self.now), read_json(ROOT / "config" / "ideas.json").get("themes", [])
+        self.themes_read = 2 * len({item["symbol"] for item in found}) >= len(themes)
+        return merge_headlines(number_headlines(self.screen, news, 2), found)
 
     @functools.cached_property
     def text(self) -> str:
@@ -588,7 +603,8 @@ def new_record(style: Style, step: str, store: dict, market: Market, results: di
                     return None
                 views, removed, store["next_id"] = apply(answer, rest, market.headlines, weekly, market.names, store["next_id"], day, alerts, style,
                                                          market.now.isoformat(timespec="seconds"), blocked, entry["rejected"])
-                record = {"by": "claude", "model": model, "commentary": answer.positioning, "reviewed": day, "answered_at": entry["answered_at"]}
+                record = {"by": "claude", "model": model, "commentary": answer.positioning, "reviewed": day, "answered_at": entry["answered_at"],
+                          "news_ok": market.news_back and market.themes_read}
             except (anthropic.APIError, ValidationError, ValueError, RuntimeError) as exc:
                 market.log.failed(style.id, exc)
                 print(f"{style.name}: Claude could not be asked, {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
@@ -607,8 +623,18 @@ def update(style: Style, store: dict, market: Market, income, settings: dict) ->
     records, day = store["days"], market.day
     fill_versions(style, records)
     step = next_step(style, records, market.as_of, market.now)
-    if step and (record := new_record(style, step, store, market, portfolio.performance(records, market.closes, market.calendar, income), settings)):
-        if records and records[-1]["date"] == day:  # a second look on the same day replaces the first
+    redo = not step and redo_due(records[-1] if records else None, market.as_of, market.now, market.news_back)
+    if redo:  # start again from the day before, as if the first review had not happened. The archive keeps that one
+        base = store | {"days": records[:-1]}
+        record = new_record(style, "review", base, market, portfolio.performance(base["days"], market.closes, market.calendar, income), settings)
+        record = record | {"redone": True} if record and record["by"] == "claude" else None  # if it fails, the first one stays
+        store["next_id"] = base["next_id"]
+    else:
+        record = step and new_record(style, step, store, market, portfolio.performance(records, market.closes, market.calendar, income), settings)
+    if record:
+        if redo:
+            records.pop()
+        elif records and records[-1]["date"] == day:  # a second look on the same day replaces the first
             record["removed"] = [item for item in [*records[-1]["removed"], *record["removed"]] if item["opened"] != day]
             records.pop()
         records.append(record | {"date": day, "data_date": market.as_of, "generated_at": market.now.isoformat(timespec="seconds"), "version": version(style, record["by"] == "claude")})
