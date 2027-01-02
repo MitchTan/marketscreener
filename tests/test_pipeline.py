@@ -345,3 +345,21 @@ def test_a_us_holiday_is_shown_with_prices_carried_forward():
         del values[christmas]
     out = screen.build(config(ETF, JPY), {"SPY": us, **fx}, christmas)
     assert out["as_of"] == "2026-12-25" and all("stale_from" in a for a in out["groups"][0]["assets"])
+
+
+@pytest.mark.parametrize("answers, last, blocked, asked", [([200], "false", "false", 1), ([503, 200], "false", "false", 2), ([503, 503], "false", "true", 2), ([429, None], "false", "true", 2), ([503, 503], "true", "false", 2)])
+def test_a_machine_that_google_refuses_hands_over_unless_it_is_the_last(answers, last, blocked, asked, monkeypatch, tmp_path):
+    left = list(answers)
+
+    def get(*args, **kwargs):
+        status = left.pop(0)
+        if status is None:
+            raise news.requests.ConnectionError()
+        return type("Answer", (), {"status_code": status})
+
+    monkeypatch.setattr(news.requests, "get", get)
+    monkeypatch.setattr(news.time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("LAST_TRY", last)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    news.check()
+    assert (tmp_path / "out").read_text() == f"blocked={blocked}\n" and len(answers) - len(left) == asked

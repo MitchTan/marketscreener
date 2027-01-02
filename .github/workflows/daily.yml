@@ -60,6 +60,8 @@ jobs:
           done
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
 
+  # Google News refuses a few of the machines that GitHub lends out. The update then runs on a second or a third one instead,
+  # before anything has been downloaded or written. The third carries on in any case, with the headlines stored last time.
   update:
     needs: test
     if: needs.test.outputs.ready == 'true'
@@ -68,9 +70,12 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      blocked: ${{ steps.news.outputs.blocked }}
     env:
+      LAST_TRY: "false"
       PAGE_PASSPHRASE: ${{ secrets.PAGE_PASSPHRASE }}
-    steps:
+    steps: &steps
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
@@ -78,7 +83,12 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements.txt
+      - id: news
+        name: Check that Google News answers this machine
+        # If it does not, every step below is skipped and the next job starts again on another machine.
+        run: python -m pipeline.news check
       - id: open
+        if: steps.news.outputs.blocked != 'true'
         name: Open the stored history
         env:
           # Only needed for the one run after PAGE_PASSPHRASE changes.
@@ -91,21 +101,29 @@ jobs:
           fi
           python -m pipeline.vault open /tmp/store/store.enc
       - run: python -m pipeline.prices
+        if: steps.news.outputs.blocked != 'true'
         env:
           TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       - run: python -m pipeline.indices
+        if: steps.news.outputs.blocked != 'true'
       - run: python -m pipeline.screen
+        if: steps.news.outputs.blocked != 'true'
       - run: python -m pipeline.news
+        if: steps.news.outputs.blocked != 'true'
       - run: python -m pipeline.releases
+        if: steps.news.outputs.blocked != 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
       - run: python -m pipeline.macro
+        if: steps.news.outputs.blocked != 'true'
       - run: python -m pipeline.summary
+        if: steps.news.outputs.blocked != 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUMMARY_MODEL: ${{ vars.SUMMARY_MODEL }}
       - run: python -m pipeline.ideas
+        if: steps.news.outputs.blocked != 'true'
         # The rest of the page is still published if this step fails.
         continue-on-error: true
         env:
@@ -129,9 +147,43 @@ jobs:
           export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
           git push --force origin "$(git commit-tree "$tree" -m "Update market data"):refs/heads/data"
       - run: python -m pipeline.vault publish
+        if: steps.news.outputs.blocked != 'true'
       - uses: actions/configure-pages@v6
+        if: steps.news.outputs.blocked != 'true'
       - uses: actions/upload-pages-artifact@v5
+        if: steps.news.outputs.blocked != 'true'
         with:
           path: site
       - id: deploy
+        if: steps.news.outputs.blocked != 'true'
         uses: actions/deploy-pages@v5
+
+  update-again:
+    needs: update
+    if: needs.update.outputs.blocked == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      blocked: ${{ steps.news.outputs.blocked }}
+    env:
+      LAST_TRY: "false"
+      PAGE_PASSPHRASE: ${{ secrets.PAGE_PASSPHRASE }}
+    steps: *steps
+
+  update-last:
+    needs: update-again
+    if: needs.update-again.outputs.blocked == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      blocked: ${{ steps.news.outputs.blocked }}
+    env:
+      LAST_TRY: "true"
+      PAGE_PASSPHRASE: ${{ secrets.PAGE_PASSPHRASE }}
+    steps: *steps

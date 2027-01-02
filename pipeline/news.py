@@ -1,4 +1,5 @@
 """Step 3: collect recent headlines for each asset from Google News RSS, and the top stories from publishers."""
+import os
 import re
 import sys
 import time
@@ -56,6 +57,33 @@ def fetch(session: requests.Session, query: str, days: int = MAX_AGE_DAYS) -> by
     return response.content
 
 
+def blocked() -> bool:
+    """Whether Google refuses this machine. It turns away some of the cloud machines that GitHub lends out, for as long as they run, so
+    the daily update asks this first and moves to another machine. See .github/workflows/daily.yml."""
+    for query in ("stock market", "US economy"):
+        try:
+            answer = requests.get("https://news.google.com/rss/search", timeout=20, headers={"User-Agent": USER_AGENT}, params={"q": f"{query} when:1d", "hl": "en-US", "gl": "US", "ceid": "US:en"})
+            if answer.status_code == 200:
+                return False
+            print(f"Google News answered {answer.status_code}")
+        except requests.RequestException as exc:
+            print(f"Google News did not answer: {type(exc).__name__}")
+        time.sleep(5)
+    return True
+
+
+def check() -> None:
+    """Tell the workflow whether to hand over to another machine. The last one carries on with the stored headlines."""
+    refused = blocked()
+    last = os.environ.get("LAST_TRY") == "true"
+    if refused:
+        print("::warning::Google News refuses this machine, " + ("and no other is tried, so headlines may be old" if last else "so the update moves to another one"))
+    else:
+        print("Google News answers this machine")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        out.write(f"blocked={'true' if refused and not last else 'false'}\n")
+
+
 def main() -> None:
     path = SITE_DATA / "news.json"
     stored = read_json(path, {"assets": {}})
@@ -77,4 +105,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    check() if sys.argv[1:] == ["check"] else main()

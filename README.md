@@ -56,6 +56,8 @@ chart service, which is unofficial and for personal use too. If it stops working
 with your passphrase, and the readable files are never committed. The history is one encrypted file on the `data`
 branch, replaced each day. If more than a fifth of price downloads fail, the job stops and the last good page stays up.
 
+Google News refuses a few of the machines that GitHub lends out, whatever is asked. So each run first checks whether it answers, and moves to another machine if not, up to twice.
+
 ## Setup
 
 1. In **Settings > Pages**, set **Source** to **GitHub Actions**.
